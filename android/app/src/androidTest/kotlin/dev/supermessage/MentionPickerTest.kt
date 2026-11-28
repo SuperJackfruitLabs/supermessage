@@ -28,6 +28,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.supermessage.RoomHarness.lowerKeyboard
 import dev.supermessage.kit.CoreClient
 import dev.supermessage.kit.Session
 import dev.supermessage.kit.StubCore
@@ -35,6 +36,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -53,9 +55,20 @@ import uniffi.supermessage_ffi.EventSink
 import uniffi.supermessage_ffi.RoomsSnapshot
 import uniffi.supermessage_ffi.TimelineSnapshot
 
-/** The `@` picker (C4): `ComposerView.swift:59-67, 508-549`. */
+/**
+ * The `@` picker (C4): `ComposerView.swift:59-67, 508-549`.
+ *
+ * Typing raises the real soft keyboard, and the composer and the picker above it ride up
+ * on its inset for some frames after `waitForIdle` returns. So a row or the send button is
+ * clicked by action, not by touch, wherever the touch is not what a test is about: on CI a
+ * touch on the Atlas row was lost that way, and "@ahi" went out naming nobody.
+ */
 class MentionPickerTest {
     @get:Rule val compose = createComposeRule()
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
 
     private val atlas = PersonDto("@atlas:x", "Atlas", "A", RuntimeDto("claude", "ci"), null)
     private val priya = PersonDto("@priya:x", "Priya", "P", null, null)
@@ -115,7 +128,7 @@ class MentionPickerTest {
     fun pickingInsertsTheNameAndCloses() {
         setComposer(listOf(atlas, priya))
         compose.onNodeWithTag("composer-text").performTextInput("@a")
-        compose.onNodeWithTag("mention-@atlas:x").performClick()
+        compose.onNodeWithTag("mention-@atlas:x").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("composer-text").assertTextEquals("@Atlas ")
         compose.onAllNodesWithTag("mention-picker").assertCountEquals(0)
         // The caret is after the inserted space, so the reader carries on typing there.
@@ -215,9 +228,12 @@ class MentionPickerTest {
         openRoom("Alpha")
         compose.onNodeWithTag("composer-text").performTextInput("@a")
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("mention-@atlas:x").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("mention-@atlas:x").performClick()
+        compose.onNodeWithTag("mention-@atlas:x").performSemanticsAction(SemanticsActions.OnClick)
+        // The pick is checked where it happens: a lost one otherwise shows up only as a
+        // message sent with no mentions.
+        compose.onNodeWithTag("composer-text").assertTextEquals("@Atlas ")
         compose.onNodeWithTag("composer-text").performTextInput("hi")
-        compose.onNodeWithTag("composer-send").performClick()
+        compose.onNodeWithTag("composer-send").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitUntil(5_000) { fake.mentions.isNotEmpty() }
         assertEquals(listOf("@atlas:x"), fake.mentions.single())
     }

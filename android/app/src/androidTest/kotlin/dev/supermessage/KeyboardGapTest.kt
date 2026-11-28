@@ -14,8 +14,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.supermessage.RoomHarness.lowerKeyboard
 import dev.supermessage.RoomHarness.raiseKeyboard
 import kotlin.math.abs
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +41,10 @@ import org.junit.Test
  */
 class KeyboardGapTest {
     @get:Rule val compose = createAndroidComposeRule<WindowLikeMainActivity>()
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
 
     private fun host(): View = compose.activity.window.decorView
         .findViewById<ViewGroup>(android.R.id.content).getChildAt(0)

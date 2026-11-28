@@ -34,12 +34,16 @@ adb -s "$S" shell settings put global transition_animation_scale 0
 adb -s "$S" shell settings put global animator_duration_scale 0
 # As CI: no "isn't responding" dialog stealing window focus from a test.
 adb -s "$S" shell settings put global hide_error_dialogs 1
+# As CI: jank monitoring off (ci.yml says why: a System UI crash in FrameTracker).
+adb -s "$S" shell device_config set_sync_disabled_for_tests persistent
+adb -s "$S" shell device_config put interaction_jank_monitor enabled false
 
 echo "==> now: $(adb -s "$S" shell wm size | tr -d '\r'), $(adb -s "$S" shell wm density | tr -d '\r')"
 echo "==> animations: window=$(adb -s "$S" shell settings get global window_animation_scale | tr -d '\r')," \
      "transition=$(adb -s "$S" shell settings get global transition_animation_scale | tr -d '\r')," \
      "animator=$(adb -s "$S" shell settings get global animator_duration_scale | tr -d '\r')"
 echo "==> tz:  $(adb -s "$S" shell getprop persist.sys.timezone | tr -d '\r')"
+echo "==> jank monitor: $(adb -s "$S" shell device_config get interaction_jank_monitor enabled | tr -d '\r')"
 cat <<'NOTE'
 
 Also worth running before a push, because pixel_6 parity alone will not catch a

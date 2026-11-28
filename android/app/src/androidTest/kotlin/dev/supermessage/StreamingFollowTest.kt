@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -15,16 +17,20 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.supermessage.RoomHarness.awaitStill
 import dev.supermessage.RoomHarness.count
+import dev.supermessage.RoomHarness.lowerKeyboard
 import dev.supermessage.RoomHarness.raiseKeyboard
 import dev.supermessage.kit.Session
 import dev.supermessage.previews.PreviewFixtures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +56,10 @@ class StreamingFollowTest {
     private lateinit var core: RoomHarness.FakeCore
     private lateinit var session: Session
     private val density get() = compose.density.density
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
 
     private fun open(reduceMotion: Boolean, history: Int = 40) {
         core = RoomHarness.FakeCore(RoomHarness.history(history))
@@ -149,30 +159,28 @@ class StreamingFollowTest {
             }
             waitFor("the keyboard to go") { imeVisible() == false }
         }
-        // Its inset animation: the list's bottom stops moving.
-        var last = Float.NaN
-        var steady = 0
-        waitFor("the layout to settle after the keyboard") {
-            Thread.sleep(100)
-            val now = bounds("timeline-list")?.bottom ?: Float.NaN
-            steady = if (now == last) steady + 1 else 0
-            last = now
-            steady >= 4
-        }
+        // Its inset animation: the list stops moving.
+        compose.awaitStill("timeline-list")
     }
 
     /**
      * Sends, then streams an answer. [keyboardOpen]: the keyboard stays up throughout, as it
      * does for someone who has just sent; otherwise it is never raised.
+     *
+     * Never raised means the words are set without focusing the field. Typing them focused
+     * it and raised the keyboard anyway, and on CI the send's touch click then landed while
+     * the composer was moving up on the keyboard's inset: the press was lost and the echo
+     * never came (keyboard shown at 30.590, the 10 s wait for the echo from 30.6 on).
      */
     private fun sendAndFollow(reduceMotion: Boolean, keyboardOpen: Boolean) {
         open(reduceMotion)
         measureRestingGap("row-\$h39")
 
         // Sending: the reader's own words land at the newest end, in view.
-        compose.onNodeWithTag("composer-text").performClick()
-        compose.onNodeWithTag("composer-text").performTextInput("Can you check the roster order?")
+        val words = "Can you check the roster order?"
         if (keyboardOpen) {
+            compose.onNodeWithTag("composer-text").performClick()
+            compose.onNodeWithTag("composer-text").performTextInput(words)
             keyboard(up = true)
             val list = bounds("timeline-list")!!
             // A short phone with the keyboard up has almost no list left (1080x1280: 36px),
@@ -181,8 +189,11 @@ class StreamingFollowTest {
                 "the keyboard leaves the list ${list.height / density}dp, too short to hold a message",
                 list.height - restingGap >= 160f * density,
             )
+        } else {
+            compose.onNodeWithTag("composer-text").performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(words)) }
         }
-        compose.onNodeWithTag("composer-send").performClick()
+        // By action: where the button is is not what this test is about.
+        compose.onNodeWithTag("composer-send").performSemanticsAction(SemanticsActions.OnClick)
         waitFor("the echo") { core.rows.last().item.id == "\$sent1" }
         assertNewestInView("row-\$sent1", "after sending")
 

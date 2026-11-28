@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.swipeLeft
@@ -27,10 +28,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.supermessage.RoomHarness.lowerKeyboard
 import dev.supermessage.kit.CoreClient
 import dev.supermessage.kit.Session
 import dev.supermessage.kit.StubCore
@@ -40,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import androidx.compose.runtime.LaunchedEffect
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -85,6 +89,10 @@ import uniffi.supermessage_ffi.TimelineSnapshot
  */
 class RosterReachabilityTest {
     @get:Rule val compose = createComposeRule()
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
 
     private fun sessionOf(core: CoreInterface, dispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Unconfined): Session =
         Session(client = CoreClient(core = core, dispatcher = dispatcher, resumeOn = resumeOnMainFor(dispatcher)), scope = CoroutineScope(Dispatchers.Unconfined))
@@ -504,7 +512,12 @@ class RosterReachabilityTest {
         compose.onNodeWithText("Alpha").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("composer-text").performTextInput("hello there")
-        compose.onNodeWithTag("composer-send").performClick()
+        // By action, not by touch. The typing raised the real keyboard, and the composer rides
+        // up on its inset for some frames after waitForIdle returns. On CI the touch landed in
+        // that window twice and was lost: the keyboard was shown and then nothing happened
+        // until the 5 s wait ran out. What these tests are about is the haptic, which onSend
+        // plays (RoomPane), not the touch.
+        compose.onNodeWithTag("composer-send").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
     }
 
@@ -550,7 +563,10 @@ class RosterReachabilityTest {
             roomInfoResult = { infoOf(it, 4uL) },
         )
         typeAndSend(fake, haptics)
-        // The send runs off the UI thread; waitForIdle does not wait for it (it failed once as `expected [hello there] but was []`).
+        // A guard, not the cure. The fake core answers on Dispatchers.Unconfined, so the send
+        // runs on the main thread from the click. The one failure on record (`expected
+        // [hello there] but was []`) was a touch click lost while the keyboard came in, which
+        // typeAndSend no longer depends on.
         compose.waitUntil(5_000) { fake.sent.isNotEmpty() && haptics.played.isNotEmpty() }
         assertEquals(listOf("hello there"), fake.sent)
         assertEquals(listOf(androidx.compose.ui.hapticfeedback.HapticFeedbackType.ContextClick), haptics.played)
@@ -630,9 +646,11 @@ class RosterReachabilityTest {
         compose.onNodeWithTag("menu-report").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("report-reason").performTextInput("rude")
-        compose.onNodeWithTag("report-send").performClick()
-        compose.onNodeWithTag("report-confirm-cancel").performClick()
-        compose.onNodeWithTag("report-cancel").performClick()
+        // By action: the sheet sits on imePadding() and rides up on the keyboard the typing
+        // raised, so a touch here can be lost as typeAndSend's was.
+        compose.onNodeWithTag("report-send").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("report-confirm-cancel").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("report-cancel").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
 
         assertTrue(fake.reportedEvents.isEmpty())

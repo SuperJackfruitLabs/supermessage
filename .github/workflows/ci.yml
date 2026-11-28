@@ -1323,6 +1323,15 @@ jobs:
             # test's activity (seen: KeyboardGapTest never got focus, and a
             # click elsewhere failed). Error dialogs off; the ANR is still logged.
             adb shell settings put global hide_error_dialogs 1
+            # Jank monitoring off. Once, System UI aborted natively mid-test (SIGABRT on
+            # wmshell.anim, "decStrong() called ... too many times" in
+            # SurfaceControl::~SurfaceControl, reached from FrameTracker through
+            # sendSurfaceFlushJankData), and the test's activity was stopped while it
+            # restarted (AccountTest: "No compose hierarchies found"). Seen on image
+            # BE2A.250530.026.F3. FrameTracker is InteractionJankMonitor's, and with the
+            # monitor off System UI starts none. Sync off first, so nothing resets the flag.
+            adb shell device_config set_sync_disabled_for_tests persistent
+            adb shell device_config put interaction_jank_monitor enabled false
             cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=${{ env.NUM_SHARDS }} -Pandroid.testInstrumentationRunnerArguments.shardIndex=${{ matrix.shard }}
 
 

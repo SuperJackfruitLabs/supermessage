@@ -31,7 +31,10 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import dev.supermessage.RoomHarness.awaitImeSettled
+import dev.supermessage.RoomHarness.lowerKeyboard
 import dev.supermessage.kit.ReportSubject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -45,6 +48,22 @@ import org.junit.Test
  */
 class ReportSheetTest {
     @get:Rule val compose = createComposeRule()
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
+
+    /**
+     * Types [reason] and waits for the keyboard it raises to finish arriving. The sheet's body
+     * sits on imePadding() and rides up on it for some frames after waitForIdle returns; a
+     * touch in that window can lose its press (it did on CI for the composer, which sits on
+     * imePadding() the same way). The touches are kept, since reaching the controls with the
+     * keyboard up is what this class is about.
+     */
+    private fun type(reason: String) {
+        compose.onNodeWithTag("report-reason").performTextInput(reason)
+        compose.awaitImeSettled("report-reason")
+    }
 
     private class RecordingHaptics : HapticFeedback {
         val played = mutableListOf<HapticFeedbackType>()
@@ -158,7 +177,7 @@ class ReportSheetTest {
     fun confirmingSendsWithTheBlockChoice() {
         val sent = mutableListOf<Sent>()
         show(onSend = { reason, block -> sent += Sent(reason, block); null })
-        compose.onNodeWithTag("report-reason").performTextInput("why")
+        type("why")
         compose.onNodeWithTag("report-also-block").performScrollTo().performClick()
         compose.onNodeWithTag("report-also-block").assertIsOff()
         compose.onNodeWithTag("report-send").performClick()
@@ -183,7 +202,7 @@ class ReportSheetTest {
         var closed = 0
         val refusal = "This homeserver doesn't accept person reports. Nothing was sent."
         show(haptics = haptics, onClose = { closed++ }, onSend = { _, _ -> refusal })
-        compose.onNodeWithTag("report-reason").performTextInput("they were rude")
+        type("they were rude")
         compose.onNodeWithTag("report-send").performClick()
         compose.onNodeWithTag("report-confirm-send").performClick()
         compose.waitForIdle()
@@ -317,7 +336,7 @@ class ReportSheetTest {
     fun reportSheetSendsAtFontScaleTwo() {
         val sent = mutableListOf<Sent>()
         show(fontScale = 2f, onSend = { reason, block -> sent += Sent(reason, block); null })
-        compose.onNodeWithTag("report-reason").performTextInput("x".repeat(300))
+        type("x".repeat(300))
         // The toggle is the last thing in the scrolling body; it has to be reachable too.
         compose.onNodeWithTag("report-also-block").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("report-send").assertIsDisplayed().assertIsEnabled().performClick()
