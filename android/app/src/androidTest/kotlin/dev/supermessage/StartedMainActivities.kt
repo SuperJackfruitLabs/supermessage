@@ -58,7 +58,9 @@ internal class StartedMainActivities {
     }
 
     /**
-     * Finishes every MainActivity this test started and waits until each is DESTROYED.
+     * Finishes every live MainActivity and waits until each is DESTROYED: the ones this test
+     * started, and any second instance, which is the very bug these tests look for and would
+     * otherwise outlive the test as well.
      *
      * `finishAndRemoveTask` only asks, and `waitForIdleSync` returns long before the destroy.
      * On CI an activity left that way was destroyed 0.6 s later, inside the next test
@@ -69,9 +71,13 @@ internal class StartedMainActivities {
      * inside the test, keeps an activity from outliving the test that started it.
      */
     fun finishAll() {
-        instrumentation.runOnMainSync { started.forEach { it.finishAndRemoveTask() } }
-        waitUntil("every MainActivity this test started is destroyed") { live().none { it in started } }
-        started.clear()
+        try {
+            val live = (started + live()).distinct()
+            instrumentation.runOnMainSync { live.forEach { it.finishAndRemoveTask() } }
+            waitUntil("every MainActivity is destroyed") { live().isEmpty() }
+        } finally {
+            started.clear()
+        }
         instrumentation.waitForIdleSync()
     }
 

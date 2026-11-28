@@ -34,11 +34,16 @@ class NotificationTapActivityTest {
 
     @After
     fun tearDown() {
-        activities.finishAll()
-        UnifiedPush.removeDistributor(context)
-        AppCore.installRegistrarForTest(null)
-        AppCore.installForTest(null)
-        activities.manager.cancelAll()
+        // The resets run even when an Activity never reaches DESTROYED, so a fake core cannot
+        // leak into the next test on top of that failure.
+        try {
+            activities.finishAll()
+        } finally {
+            UnifiedPush.removeDistributor(context)
+            AppCore.installRegistrarForTest(null)
+            AppCore.installForTest(null)
+            activities.manager.cancelAll()
+        }
     }
 
     @Test

@@ -54,4 +54,10 @@ height dependency:
     adb shell wm size reset
 
 Anything that only passes at one height is asserting on layout luck.
+
+The jank-monitor setting outlives a reboot. To give a device (a phone, say) its
+own back:
+
+    adb shell device_config delete interaction_jank_monitor enabled
+    adb shell device_config set_sync_disabled_for_tests none
 NOTE
