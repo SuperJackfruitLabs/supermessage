@@ -1123,11 +1123,12 @@ jobs:
             apk="android/app/build/outputs/apk/release/app-$abi-release.apk"
             [ -f "$apk" ] || { echo "::error::$apk is missing: was the release build signed?"; exit 1; }
             certs=$("$tools/apksigner" verify --print-certs "$apk")
-            # apksigner labels the line "Signer #1" or, for a signer bound to
-            # an SDK range, "Signer (minSdkVersion=…, maxSdkVersion=…)". The
-            # first signer's subject is taken either way; `q` ends sed there,
-            # so no pipe is closed early.
-            signer=$(printf '%s\n' "$certs" | sed -n '/^Signer .*certificate DN: /{s///p;q;}')
+            # apksigner's label varies with its version and the scheme:
+            # "Signer #1 certificate DN:", "V2 Signer: certificate DN:" (what
+            # the runner's build-tools print), or a signer bound to an SDK
+            # range. The first signer's subject is taken whatever precedes
+            # it; `q` ends sed there, so no pipe is closed early.
+            signer=$(printf '%s\n' "$certs" | sed -n '/certificate DN: /{s/^.*certificate DN: //p;q;}')
             if [ -z "$signer" ]; then
               # Subjects and digests of public certificates: safe to print.
               printf '%s\n' "$certs"
