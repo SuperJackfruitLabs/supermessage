@@ -240,15 +240,29 @@ dependencies {
 // The framework jar Robolectric runs SDK 35 on, resolved by Gradle and copied
 // to the one directory Robolectric's offline mode reads, under the file name
 // it looks for (`<artifact>-<version>.jar`, which is Gradle's own name for it).
-val robolectricAndroidAll: Configuration by configurations.creating {
+// Only SDK 35's jar is there, so a test asking for another SDK fails offline
+// too; add that SDK's jar to the configuration with it.
+val robolectricAndroidAll = configurations.resolvable("robolectricAndroidAll") {
     isTransitive = false
-    isCanBeConsumed = false
 }
-dependencies { robolectricAndroidAll(libs.robolectric.android.all) }
-val robolectricJarDir = layout.buildDirectory.dir("robolectric-jars")
+dependencies { add("robolectricAndroidAll", libs.robolectric.android.all) }
 val robolectricJars = tasks.register<Sync>("robolectricJars") {
     from(robolectricAndroidAll)
-    into(robolectricJarDir)
+    into(layout.buildDirectory.dir("robolectric-jars"))
+}
+
+// Hands the directory to Robolectric as a tracked input: a different jar
+// reruns the tests, and the path, which differs between checkouts, is not part
+// of the build-cache key (only the jar's name and content are).
+abstract class RobolectricOffline : CommandLineArgumentProvider {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val jarDir: DirectoryProperty
+
+    override fun asArguments() = listOf(
+        "-Drobolectric.offline=true",
+        "-Drobolectric.dependency.dir=${jarDir.get().asFile.absolutePath}",
+    )
 }
 
 // Points JNA at a *host* build of libsupermessage_ffi for :app's unit tests,
@@ -321,11 +335,13 @@ tasks.withType<Test>().configureEach {
     // MavenArtifactFetcher with an IOException, and each passed on a rerun.
     // Gradle retries a download on a transient network error, and keeps the
     // jar in its dependency cache, which setup-gradle carries between CI runs.
-    // A Robolectric bump without its jar fails here at once ("Path is not a
-    // file: …robolectric-jars/…"), never falling back to the network.
-    dependsOn(robolectricJars)
-    systemProperty("robolectric.offline", "true")
-    systemProperty("robolectric.dependency.dir", robolectricJarDir.get().asFile.absolutePath)
+    // A Robolectric bump or an SDK without its jar fails here at once ("Path
+    // is not a file: …robolectric-jars/…"), never falling back to the network.
+    jvmArgumentProviders.add(
+        objects.newInstance<RobolectricOffline>().apply {
+            jarDir.fileProvider(robolectricJars.map { it.destinationDir })
+        },
+    )
 }
 
 // A one-line check that the version code rule behaves, without needing an
