@@ -237,6 +237,20 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 }
 
+// The framework jar Robolectric runs SDK 35 on, resolved by Gradle and copied
+// to the one directory Robolectric's offline mode reads, under the file name
+// it looks for (`<artifact>-<version>.jar`, which is Gradle's own name for it).
+val robolectricAndroidAll: Configuration by configurations.creating {
+    isTransitive = false
+    isCanBeConsumed = false
+}
+dependencies { robolectricAndroidAll(libs.robolectric.android.all) }
+val robolectricJarDir = layout.buildDirectory.dir("robolectric-jars")
+val robolectricJars = tasks.register<Sync>("robolectricJars") {
+    from(robolectricAndroidAll)
+    into(robolectricJarDir)
+}
+
 // Points JNA at a *host* build of libsupermessage_ffi for :app's unit tests,
 // the same way :kit's build file does and for the same reason: the
 // Android-ABI .so's under core/src/main/jniLibs cannot be loaded by a desktop
@@ -298,6 +312,20 @@ tasks.withType<Test>().configureEach {
         "jna.library.path",
         layout.projectDirectory.dir("../../target/debug").asFile.absolutePath,
     )
+
+    // Robolectric runs offline, on the framework jar Gradle fetched (above).
+    //
+    // Left to itself, Robolectric downloads that jar from Maven Central as the
+    // tests start, into a ~/.m2 that a fresh CI runner does not have. Seven of
+    // about forty-five CI runs to 2026-11-28 failed every test class at
+    // MavenArtifactFetcher with an IOException, and each passed on a rerun.
+    // Gradle retries a download on a transient network error, and keeps the
+    // jar in its dependency cache, which setup-gradle carries between CI runs.
+    // A Robolectric bump without its jar fails here at once ("Path is not a
+    // file: …robolectric-jars/…"), never falling back to the network.
+    dependsOn(robolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricJarDir.get().asFile.absolutePath)
 }
 
 // A one-line check that the version code rule behaves, without needing an
