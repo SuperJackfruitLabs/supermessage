@@ -1123,8 +1123,16 @@ jobs:
             apk="android/app/build/outputs/apk/release/app-$abi-release.apk"
             [ -f "$apk" ] || { echo "::error::$apk is missing: was the release build signed?"; exit 1; }
             certs=$("$tools/apksigner" verify --print-certs "$apk")
-            signer=$(printf '%s\n' "$certs" | sed -n 's/^Signer #1 certificate DN: //p')
-            [ -n "$signer" ] || { echo "::error::$apk has no signer"; exit 1; }
+            # apksigner labels the line "Signer #1" or, for a signer bound to
+            # an SDK range, "Signer (minSdkVersion=…, maxSdkVersion=…)". The
+            # first signer's subject is taken either way; `q` ends sed there,
+            # so no pipe is closed early.
+            signer=$(printf '%s\n' "$certs" | sed -n '/^Signer .*certificate DN: /{s///p;q;}')
+            if [ -z "$signer" ]; then
+              # Subjects and digests of public certificates: safe to print.
+              printf '%s\n' "$certs"
+              echo "::error::$apk has no signer"; exit 1
+            fi
             case "$signer" in
               *"Android Debug"*) echo "::error::$apk is signed with a debug key"; exit 1 ;;
             esac
