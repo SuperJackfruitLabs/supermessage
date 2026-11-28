@@ -113,13 +113,14 @@ Choose an asset from the [v0.1.6 release](https://github.com/SuperJackfruitLabs/
 | Linux x86_64 | `.deb`, `.rpm` or `.AppImage` |
 | macOS, Apple Silicon and Intel | Universal `.dmg` |
 | Windows x64 | Setup `.exe` or `.msi` |
-| Android | Debug-signed `.apk`, one per ABI (arm64-v8a, armeabi-v7a, x86, x86_64), for sideloading only |
+| Android | `.apk`, one per ABI (arm64-v8a, armeabi-v7a, x86, x86_64), for sideloading only; debug-signed in v0.1.6 |
 | iOS | TestFlight build, invite-only; no App Store release |
 
 The source capability table above may include changes newer than a download.
 Desktop binaries are **unsigned**; macOS Gatekeeper and Windows SmartScreen
-can warn on first run. The Android APKs are debug-signed, not release-signed,
-and are not on Google Play. Background push on Android needs a UnifiedPush
+can warn on first run. The Android APKs up to and including v0.1.6 are the
+debug build, debug-signed; releases after v0.1.6 carry the release build,
+signed with the project's key. They are not on Google Play. Background push on Android needs a UnifiedPush
 distributor, such as ntfy. On Linux, voice recording needs GStreamer's
 `gst-plugins-good`. Build instructions for the native clients are in
 [AGENTS.md](AGENTS.md).

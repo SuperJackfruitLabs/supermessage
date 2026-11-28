@@ -720,6 +720,15 @@ public final class Session {
     /// name twice should return the reader to the conversation they had, not
     /// leave a roster of identically named rooms with the history scattered
     /// between them.
+    /// The conversation this account already has with `person`, if any.
+    ///
+    /// Asked on its own by a screen that has something to say before a new
+    /// room is made (`NewRoomPanel`'s unencrypted-room notice): an existing
+    /// conversation is opened without it.
+    public func existingConversation(with person: PersonDto) async -> String? {
+        try? await client.directRoomWith(userId: person.userId)
+    }
+
     public func openConversation(with person: PersonDto) async -> Outcome {
         if let roomId = try? await client.directRoomWith(userId: person.userId) {
             return .success(roomId)

@@ -51,11 +51,28 @@ private final class Reloads: @unchecked Sendable {
 struct WidgetAnsweringTests {
     private func answer(
         _ feed: WidgetFeed, room: String, event: String, option: String, core: RecordingCore,
-        reloads: Reloads = Reloads()
+        reloads: Reloads = Reloads(), unlocked: Bool = true
     ) async -> WidgetAnswering.Outcome {
         await WidgetAnswering.answer(
-            roomId: room, eventId: event, optionId: option, feed: feed, via: core,
+            roomId: room, eventId: event, optionId: option, unlocked: unlocked, feed: feed, via: core,
             reload: { reloads.note() })
+    }
+
+    @Test("On a locked device nothing is restored, marked or sent, and the decision stays owed")
+    func locked() async throws {
+        let (feed, dir) = WidgetFeedTests.feed()
+        feed.apply(WidgetFeedTests.permission())
+        let core = RecordingCore()
+        let reloads = Reloads()
+        let outcome = await answer(
+            feed, room: "!r:hs", event: "$p", option: "Allow once", core: core, reloads: reloads,
+            unlocked: false)
+        #expect(outcome == .locked)
+        #expect(await core.calls.isEmpty)
+        let decision = try #require(WidgetSnapshotStore.read(in: dir)?.decisions.first)
+        #expect(decision.answered == nil)
+        #expect(!decision.buttons.isEmpty)
+        #expect(reloads.value == 0)
     }
 
     @Test("Allow sends the permission's own option to its room, and the widget says it was sent")

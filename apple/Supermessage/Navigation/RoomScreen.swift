@@ -82,6 +82,11 @@ struct RoomScreen: View {
             state: arranged?.state ?? RosterArrangement.state(for: row, now: now),
             describesAgent: describesAgent,
             turnInProgress: session.live.isLive && !session.live.finished)
+        // "Not encrypted" for a room known to be in the clear, for as long as
+        // the reader is in it. The words and the rule are the core's
+        // (`core::room_encryption`); an encrypted room, or one whose state
+        // has not arrived, says nothing.
+        let notEncrypted = roomNotEncryptedLabel(encrypted: row.room.encrypted)
 
         Group {
             if row.affordance == .respondToInvitation {
@@ -107,10 +112,13 @@ struct RoomScreen: View {
                     RoomHeader(
                         name: name(of: row),
                         status: status,
-                        memberCount: describesAgent ? nil : memberCount)
+                        memberCount: describesAgent ? nil : memberCount,
+                        notEncrypted: notEncrypted)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(name(of: row)), about this room")
+                .accessibilityLabel(
+                    notEncrypted.map { "\(name(of: row)), \($0), about this room" }
+                        ?? "\(name(of: row)), about this room")
             }
         }
         .task(id: roomId) {
@@ -200,19 +208,32 @@ struct RoomHeader: View {
     let name: String
     let status: RoomStatus?
     let memberCount: UInt64?
+    /// "Not encrypted", for a room known to be in the clear; `nil` otherwise.
+    /// Beside the second line, not instead of it, and not dismissible: it is
+    /// true for as long as the room is.
+    var notEncrypted: String?
 
     var body: some View {
         VStack(spacing: 1) {
             Text(name)
                 .font(.headline)
                 .lineLimit(1)
-            if let status {
-                StatusPill(status: status, compact: true)
-            } else if let memberCount, memberCount > 0 {
-                Text(memberCount == 1 ? "1 member" : "\(memberCount) members")
-                    .metaFace()
-                    .foregroundStyle(Theme.contentMuted)
-                    .lineLimit(1)
+            HStack(spacing: 6) {
+                if let status {
+                    StatusPill(status: status, compact: true)
+                } else if let memberCount, memberCount > 0 {
+                    Text(memberCount == 1 ? "1 member" : "\(memberCount) members")
+                        .metaFace()
+                        .foregroundStyle(Theme.contentMuted)
+                        .lineLimit(1)
+                }
+                if let notEncrypted {
+                    Label(notEncrypted, systemImage: "lock.open")
+                        .labelStyle(.titleAndIcon)
+                        .metaFace()
+                        .foregroundStyle(Theme.contentMuted)
+                        .lineLimit(1)
+                }
             }
         }
         .frame(maxWidth: 260)
@@ -274,6 +295,8 @@ struct StatusPill: View {
             }
             RoomHeader(name: "Design review", status: nil, memberCount: 4)
             RoomHeader(name: "Quiet room", status: nil, memberCount: nil)
+            RoomHeader(name: "Atlas", status: .active, memberCount: nil, notEncrypted: "Not encrypted")
+            RoomHeader(name: "Design review", status: nil, memberCount: 4, notEncrypted: "Not encrypted")
         }
     }
 }

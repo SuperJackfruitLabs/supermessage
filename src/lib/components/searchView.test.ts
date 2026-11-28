@@ -35,6 +35,7 @@ function summary(id: string, name: string): RoomSummary {
     lastActivityMs: null,
   runtime: null,
     membership: "joined",
+    encrypted: true,
   };
 }
 

@@ -61,6 +61,7 @@ import uniffi.supermessage_core.FfiConverterTypeLiveActivityTokenKind
 import uniffi.supermessage_core.FfiConverterTypeMatrixLinkTarget
 import uniffi.supermessage_core.FfiConverterTypeMentionable
 import uniffi.supermessage_core.FfiConverterTypeNeedsYouInbox
+import uniffi.supermessage_core.FfiConverterTypeNewRoomNotice
 import uniffi.supermessage_core.FfiConverterTypeNotificationActionSpec
 import uniffi.supermessage_core.FfiConverterTypeNotificationAnswer
 import uniffi.supermessage_core.FfiConverterTypeNotificationCategory
@@ -114,6 +115,7 @@ import uniffi.supermessage_core.LiveActivityTokenKind
 import uniffi.supermessage_core.MatrixLinkTarget
 import uniffi.supermessage_core.Mentionable
 import uniffi.supermessage_core.NeedsYouInbox
+import uniffi.supermessage_core.NewRoomNotice
 import uniffi.supermessage_core.NotificationActionSpec
 import uniffi.supermessage_core.NotificationAnswer
 import uniffi.supermessage_core.NotificationCategory
@@ -177,6 +179,7 @@ import uniffi.supermessage_core.RustBuffer as RustBufferLiveActivityTokenKind
 import uniffi.supermessage_core.RustBuffer as RustBufferMatrixLinkTarget
 import uniffi.supermessage_core.RustBuffer as RustBufferMentionable
 import uniffi.supermessage_core.RustBuffer as RustBufferNeedsYouInbox
+import uniffi.supermessage_core.RustBuffer as RustBufferNewRoomNotice
 import uniffi.supermessage_core.RustBuffer as RustBufferNotificationActionSpec
 import uniffi.supermessage_core.RustBuffer as RustBufferNotificationAnswer
 import uniffi.supermessage_core.RustBuffer as RustBufferNotificationCategory
@@ -1269,6 +1272,10 @@ internal open class UniffiVTableCallbackInterfaceHostSecretStore(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1502,6 +1509,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_func_long_read_graphemes(uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    fun uniffi_supermessage_ffi_fn_func_new_room_notice(`invite`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_func_next_notification_mode(`current`: RustBufferNotificationMode.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBufferNotificationMode.ByValue
     fun uniffi_supermessage_ffi_fn_func_notification_actions(`category`: RustBufferNotificationCategory.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1544,6 +1553,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_func_room_cast_from(`roomId`: RustBuffer.ByValue,`everyone`: RustBuffer.ByValue,`memberIds`: RustBuffer.ByValue,`headerName`: RustBuffer.ByValue,`isAgentRoom`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBufferRoomCast.ByValue
+    fun uniffi_supermessage_ffi_fn_func_room_not_encrypted_label(`encrypted`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_func_room_status(`state`: RustBufferAgentState.ByValue,`describesAgent`: Byte,`turnInProgress`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_func_room_status_word(`status`: RustBufferRoomStatus.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1758,6 +1769,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_supermessage_ffi_checksum_func_long_read_graphemes(
     ): Short
+    fun uniffi_supermessage_ffi_checksum_func_new_room_notice(
+    ): Short
     fun uniffi_supermessage_ffi_checksum_func_next_notification_mode(
     ): Short
     fun uniffi_supermessage_ffi_checksum_func_notification_actions(
@@ -1799,6 +1812,8 @@ internal interface UniffiLib : Library {
     fun uniffi_supermessage_ffi_checksum_func_rich_blocks_from_markdown(
     ): Short
     fun uniffi_supermessage_ffi_checksum_func_room_cast_from(
+    ): Short
+    fun uniffi_supermessage_ffi_checksum_func_room_not_encrypted_label(
     ): Short
     fun uniffi_supermessage_ffi_checksum_func_room_status(
     ): Short
@@ -2112,6 +2127,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_supermessage_ffi_checksum_func_long_read_graphemes() != 62272.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_supermessage_ffi_checksum_func_new_room_notice() != 5235.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_supermessage_ffi_checksum_func_next_notification_mode() != 21345.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2173,6 +2191,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_func_room_cast_from() != 42135.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_func_room_not_encrypted_label() != 8912.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_func_room_status() != 37123.toShort()) {
@@ -7010,6 +7031,38 @@ public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
 /**
  * @suppress
  */
+public object FfiConverterOptionalBoolean: FfiConverterRustBuffer<kotlin.Boolean?> {
+    override fun read(buf: ByteBuffer): kotlin.Boolean? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterBoolean.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Boolean?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterBoolean.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Boolean?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterBoolean.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
     override fun read(buf: ByteBuffer): kotlin.String? {
         if (buf.get().toInt() == 0) {
@@ -7288,6 +7341,38 @@ public object FfiConverterOptionalTypeMatrixLinkTarget: FfiConverterRustBuffer<M
         } else {
             buf.put(1)
             FfiConverterTypeMatrixLinkTarget.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeNewRoomNotice: FfiConverterRustBuffer<NewRoomNotice?> {
+    override fun read(buf: ByteBuffer): NewRoomNotice? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeNewRoomNotice.read(buf)
+    }
+
+    override fun allocationSize(value: NewRoomNotice?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeNewRoomNotice.allocationSize(value)
+        }
+    }
+
+    override fun write(value: NewRoomNotice?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeNewRoomNotice.write(value, buf)
         }
     }
 }
@@ -8490,6 +8575,10 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
 
 
 
+
+
+
+
         /**
          * The Matrix id Accounts reports linked, from the page's
          * `supermessage://linked?mxid=…` callback; `None` for any other URL.
@@ -8746,6 +8835,19 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_func_long_read_graphemes(
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * What to tell the reader before creating a room with `invite`, when that
+         * room will not be encrypted; `None` when it will be.
+         */ fun `newRoomNotice`(`invite`: List<kotlin.String>): NewRoomNotice? {
+            return FfiConverterOptionalTypeNewRoomNotice.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_func_new_room_notice(
+        FfiConverterSequenceString.lower(`invite`),_status)
 }
     )
     }
@@ -9029,6 +9131,20 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_func_room_cast_from(
         FfiConverterString.lower(`roomId`),FfiConverterSequenceTypePersonDto.lower(`everyone`),FfiConverterOptionalSequenceString.lower(`memberIds`),FfiConverterOptionalString.lower(`headerName`),FfiConverterBoolean.lower(`isAgentRoom`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * What a room's header says about encryption: "Not encrypted" for a room
+         * known to be in the clear, `None` otherwise. A free function for the same
+         * reason as `notification_for_row`: it touches no session state.
+         */ fun `roomNotEncryptedLabel`(`encrypted`: kotlin.Boolean?): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_func_room_not_encrypted_label(
+        FfiConverterOptionalBoolean.lower(`encrypted`),_status)
 }
     )
     }

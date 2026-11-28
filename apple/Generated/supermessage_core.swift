@@ -4362,6 +4362,75 @@ public func FfiConverterTypeNeedsYouInbox_lower(_ value: NeedsYouInbox) -> RustB
 
 
 /**
+ * What to tell the reader before a room is created unencrypted.
+ */
+public struct NewRoomNotice {
+    public var title: String
+    public var body: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, body: String) {
+        self.title = title
+        self.body = body
+    }
+}
+
+
+
+extension NewRoomNotice: Equatable, Hashable {
+    public static func ==(lhs: NewRoomNotice, rhs: NewRoomNotice) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.body != rhs.body {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(body)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNewRoomNotice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NewRoomNotice {
+        return
+            try NewRoomNotice(
+                title: FfiConverterString.read(from: &buf), 
+                body: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NewRoomNotice, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.body, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewRoomNotice_lift(_ buf: RustBuffer) throws -> NewRoomNotice {
+    return try FfiConverterTypeNewRoomNotice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNewRoomNotice_lower(_ value: NewRoomNotice) -> RustBuffer {
+    return FfiConverterTypeNewRoomNotice.lower(value)
+}
+
+
+/**
  * One action a notification offers.
  */
 public struct NotificationActionSpec {
@@ -7602,6 +7671,24 @@ public struct RoomSummary {
      * joined would fail at the homeserver.
      */
     public var membership: Membership
+    /**
+     * Whether what is said in this room is end-to-end encrypted, as the
+     * room's own state says: `Some(true)` when it is, `Some(false)` when the
+     * room is known to be in the clear, and `None` while this device has not
+     * seen enough of the room's state to say (see
+     * `core::rooms::project_encryption`).
+     *
+     * Carried because nothing else tells the reader. A room this app creates
+     * with an agent among the invitees is deliberately left unencrypted
+     * (`core::session::encrypt_from_birth`), and a room made elsewhere may be
+     * too; the header says so from this field (`core::room_encryption`).
+     * Three states and not a boolean so that "not known yet" is never drawn
+     * as either claim.
+     *
+     * Last, and defaulted across the FFI, so a host's fixtures that predate
+     * it still build.
+     */
+    public var encrypted: Bool?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7669,7 +7756,24 @@ public struct RoomSummary {
          * roster row and the timeline both branch on it: an invitation is not a
          * conversation yet, and offering a composer for a room you have not
          * joined would fail at the homeserver.
-         */membership: Membership) {
+         */membership: Membership, 
+        /**
+         * Whether what is said in this room is end-to-end encrypted, as the
+         * room's own state says: `Some(true)` when it is, `Some(false)` when the
+         * room is known to be in the clear, and `None` while this device has not
+         * seen enough of the room's state to say (see
+         * `core::rooms::project_encryption`).
+         *
+         * Carried because nothing else tells the reader. A room this app creates
+         * with an agent among the invitees is deliberately left unencrypted
+         * (`core::session::encrypt_from_birth`), and a room made elsewhere may be
+         * too; the header says so from this field (`core::room_encryption`).
+         * Three states and not a boolean so that "not known yet" is never drawn
+         * as either claim.
+         *
+         * Last, and defaulted across the FFI, so a host's fixtures that predate
+         * it still build.
+         */encrypted: Bool? = nil) {
         self.id = id
         self.name = name
         self.avatarUrl = avatarUrl
@@ -7681,6 +7785,7 @@ public struct RoomSummary {
         self.lastActivityMs = lastActivityMs
         self.runtime = runtime
         self.membership = membership
+        self.encrypted = encrypted
     }
 }
 
@@ -7721,6 +7826,9 @@ extension RoomSummary: Equatable, Hashable {
         if lhs.membership != rhs.membership {
             return false
         }
+        if lhs.encrypted != rhs.encrypted {
+            return false
+        }
         return true
     }
 
@@ -7736,6 +7844,7 @@ extension RoomSummary: Equatable, Hashable {
         hasher.combine(lastActivityMs)
         hasher.combine(runtime)
         hasher.combine(membership)
+        hasher.combine(encrypted)
     }
 }
 
@@ -7757,7 +7866,8 @@ public struct FfiConverterTypeRoomSummary: FfiConverterRustBuffer {
                 lastEventType: FfiConverterOptionString.read(from: &buf), 
                 lastActivityMs: FfiConverterOptionUInt64.read(from: &buf), 
                 runtime: FfiConverterOptionTypeRuntimeDto.read(from: &buf), 
-                membership: FfiConverterTypeMembership.read(from: &buf)
+                membership: FfiConverterTypeMembership.read(from: &buf), 
+                encrypted: FfiConverterOptionBool.read(from: &buf)
         )
     }
 
@@ -7773,6 +7883,7 @@ public struct FfiConverterTypeRoomSummary: FfiConverterRustBuffer {
         FfiConverterOptionUInt64.write(value.lastActivityMs, into: &buf)
         FfiConverterOptionTypeRuntimeDto.write(value.runtime, into: &buf)
         FfiConverterTypeMembership.write(value.membership, into: &buf)
+        FfiConverterOptionBool.write(value.encrypted, into: &buf)
     }
 }
 

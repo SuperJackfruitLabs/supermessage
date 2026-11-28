@@ -2239,7 +2239,7 @@ fn load_or_create_passphrase(store: &dyn SecretStore) -> CoreResult<String> {
 ///
 /// Costs nothing today: agent DMs are created by the bridge, not by this app.
 /// Delete this rule once harness agents have E2EE.
-fn encrypt_from_birth(invite: &[String]) -> bool {
+pub(crate) fn encrypt_from_birth(invite: &[String]) -> bool {
     !invite.iter().any(|id| id.starts_with("@agent_"))
 }
 

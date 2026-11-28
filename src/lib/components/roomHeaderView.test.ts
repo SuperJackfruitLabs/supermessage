@@ -6,6 +6,7 @@ import {
   headerRows,
   headerTurnFlag,
   memberCountLabel,
+  notEncryptedLabel,
   statusDotClass,
   statusPillClass, type HeaderStatusDeps,
 } from "./roomHeaderView";
@@ -232,5 +233,17 @@ describe("the header's cost", () => {
     expect(headerTurnFlag("!a:x", { ...live, finished: true })).toBe(false);
     expect(headerTurnFlag("!a:x", { ...live, isLive: false })).toBe(false);
     expect(headerTurnFlag(null, live)).toBe(false);
+  });
+});
+
+describe("notEncryptedLabel", () => {
+  it("marks only a room known to be in the clear", () => {
+    expect(notEncryptedLabel(false)).toBe("Not encrypted");
+    expect(notEncryptedLabel(true)).toBeNull();
+  });
+
+  it("says nothing while the room's state is not known", () => {
+    expect(notEncryptedLabel(null)).toBeNull();
+    expect(notEncryptedLabel(undefined)).toBeNull();
   });
 });

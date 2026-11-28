@@ -830,6 +830,11 @@ uint32_t uniffi_supermessage_ffi_fn_func_long_read_graphemes(RustCallStatus *_No
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_NEW_ROOM_NOTICE
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_NEW_ROOM_NOTICE
+RustBuffer uniffi_supermessage_ffi_fn_func_new_room_notice(RustBuffer invite, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_NEXT_NOTIFICATION_MODE
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_NEXT_NOTIFICATION_MODE
 RustBuffer uniffi_supermessage_ffi_fn_func_next_notification_mode(RustBuffer current, RustCallStatus *_Nonnull out_status
@@ -933,6 +938,11 @@ RustBuffer uniffi_supermessage_ffi_fn_func_rich_blocks_from_markdown(RustBuffer 
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_ROOM_CAST_FROM
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_ROOM_CAST_FROM
 RustBuffer uniffi_supermessage_ffi_fn_func_room_cast_from(RustBuffer room_id, RustBuffer everyone, RustBuffer member_ids, RustBuffer header_name, int8_t is_agent_room, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_ROOM_NOT_ENCRYPTED_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_ROOM_NOT_ENCRYPTED_LABEL
+RustBuffer uniffi_supermessage_ffi_fn_func_room_not_encrypted_label(RustBuffer encrypted, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_FUNC_ROOM_STATUS
@@ -1490,6 +1500,12 @@ uint16_t uniffi_supermessage_ffi_checksum_func_long_read_graphemes(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_FUNC_NEW_ROOM_NOTICE
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_FUNC_NEW_ROOM_NOTICE
+uint16_t uniffi_supermessage_ffi_checksum_func_new_room_notice(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_FUNC_NEXT_NOTIFICATION_MODE
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_FUNC_NEXT_NOTIFICATION_MODE
 uint16_t uniffi_supermessage_ffi_checksum_func_next_notification_mode(void
@@ -1613,6 +1629,12 @@ uint16_t uniffi_supermessage_ffi_checksum_func_rich_blocks_from_markdown(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_FUNC_ROOM_CAST_FROM
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_FUNC_ROOM_CAST_FROM
 uint16_t uniffi_supermessage_ffi_checksum_func_room_cast_from(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_FUNC_ROOM_NOT_ENCRYPTED_LABEL
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_FUNC_ROOM_NOT_ENCRYPTED_LABEL
+uint16_t uniffi_supermessage_ffi_checksum_func_room_not_encrypted_label(void
     
 );
 #endif

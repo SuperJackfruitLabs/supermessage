@@ -32,6 +32,15 @@ export function memberCountLabel(n: number | null | undefined): string | null {
   return n === 1 ? "1 member" : `${n} members`;
 }
 
+/**
+ * What the header says about encryption: "Not encrypted" for a room known to be in the clear,
+ * `null` for an encrypted room and for one whose state has not arrived. The same words and the
+ * same rule as the core's `room_encryption::not_encrypted_label`, which the native apps call.
+ */
+export function notEncryptedLabel(encrypted: boolean | null | undefined): string | null {
+  return encrypted === false ? "Not encrypted" : null;
+}
+
 /** The pill's dot colour (iOS `RoomScreen.swift:222-266`). */
 export function statusDotClass(status: RoomStatus): string {
   switch (status) {

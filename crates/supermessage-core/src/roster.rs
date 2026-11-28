@@ -555,6 +555,7 @@ mod tests {
             last_activity_ms,
             runtime: None,
             membership: Membership::Joined,
+            encrypted: None,
         })
     }
 

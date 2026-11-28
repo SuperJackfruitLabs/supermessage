@@ -92,6 +92,7 @@ fn row(id: &str, name: &str, last_activity_ms: Option<u64>, last_message: Option
         last_activity_ms,
         runtime: None,
         membership: Membership::Joined,
+        encrypted: None,
     })
 }
 

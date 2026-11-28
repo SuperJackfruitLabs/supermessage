@@ -2043,6 +2043,23 @@ pub fn widget_view(stored: Option<String>, now_ms: u64) -> supermessage_core::wi
     supermessage_core::widget::view(stored.as_deref(), now_ms)
 }
 
+/// What a room's header says about encryption: "Not encrypted" for a room
+/// known to be in the clear, `None` otherwise. A free function for the same
+/// reason as `notification_for_row`: it touches no session state.
+#[uniffi::export]
+pub fn room_not_encrypted_label(encrypted: Option<bool>) -> Option<String> {
+    supermessage_core::room_encryption::not_encrypted_label(encrypted)
+}
+
+/// What to tell the reader before creating a room with `invite`, when that
+/// room will not be encrypted; `None` when it will be.
+#[uniffi::export]
+pub fn new_room_notice(
+    invite: Vec<String>,
+) -> Option<supermessage_core::room_encryption::NewRoomNotice> {
+    supermessage_core::room_encryption::new_room_notice(&invite)
+}
+
 /// The `UNNotificationCategory` identifier for `category` — the value the
 /// push gateway also sends as `aps.category`.
 #[uniffi::export]

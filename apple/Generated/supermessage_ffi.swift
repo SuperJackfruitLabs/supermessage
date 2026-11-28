@@ -4232,6 +4232,30 @@ fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -4440,6 +4464,30 @@ fileprivate struct FfiConverterOptionTypeMatrixLinkTarget: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeMatrixLinkTarget.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNewRoomNotice: FfiConverterRustBuffer {
+    typealias SwiftType = NewRoomNotice?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNewRoomNotice.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNewRoomNotice.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5361,6 +5409,8 @@ fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
 
 
 
+
+
 /**
  * The Matrix id Accounts reports linked, from the page's
  * `supermessage://linked?mxid=…` callback; `None` for any other URL.
@@ -5590,6 +5640,17 @@ public func groupTimelineRows(rows: [TimelineRow]) -> [TimelineRow] {
 public func longReadGraphemes() -> UInt32 {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
     uniffi_supermessage_ffi_fn_func_long_read_graphemes($0
+    )
+})
+}
+/**
+ * What to tell the reader before creating a room with `invite`, when that
+ * room will not be encrypted; `None` when it will be.
+ */
+public func newRoomNotice(invite: [String]) -> NewRoomNotice? {
+    return try!  FfiConverterOptionTypeNewRoomNotice.lift(try! rustCall() {
+    uniffi_supermessage_ffi_fn_func_new_room_notice(
+        FfiConverterSequenceString.lower(invite),$0
     )
 })
 }
@@ -5853,6 +5914,18 @@ public func roomCastFrom(roomId: String, everyone: [PersonDto], memberIds: [Stri
         FfiConverterOptionSequenceString.lower(memberIds),
         FfiConverterOptionString.lower(headerName),
         FfiConverterBool.lower(isAgentRoom),$0
+    )
+})
+}
+/**
+ * What a room's header says about encryption: "Not encrypted" for a room
+ * known to be in the clear, `None` otherwise. A free function for the same
+ * reason as `notification_for_row`: it touches no session state.
+ */
+public func roomNotEncryptedLabel(encrypted: Bool?) -> String? {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_supermessage_ffi_fn_func_room_not_encrypted_label(
+        FfiConverterOptionBool.lower(encrypted),$0
     )
 })
 }
@@ -6305,6 +6378,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_supermessage_ffi_checksum_func_long_read_graphemes() != 62272) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_supermessage_ffi_checksum_func_new_room_notice() != 5235) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_supermessage_ffi_checksum_func_next_notification_mode() != 21345) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6366,6 +6442,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_func_room_cast_from() != 42135) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_func_room_not_encrypted_label() != 8912) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_func_room_status() != 37123) {

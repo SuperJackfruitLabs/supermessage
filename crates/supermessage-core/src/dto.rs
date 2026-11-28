@@ -134,6 +134,24 @@ pub struct RoomSummary {
     /// conversation yet, and offering a composer for a room you have not
     /// joined would fail at the homeserver.
     pub membership: Membership,
+    /// Whether what is said in this room is end-to-end encrypted, as the
+    /// room's own state says: `Some(true)` when it is, `Some(false)` when the
+    /// room is known to be in the clear, and `None` while this device has not
+    /// seen enough of the room's state to say (see
+    /// `core::rooms::project_encryption`).
+    ///
+    /// Carried because nothing else tells the reader. A room this app creates
+    /// with an agent among the invitees is deliberately left unencrypted
+    /// (`core::session::encrypt_from_birth`), and a room made elsewhere may be
+    /// too; the header says so from this field (`core::room_encryption`).
+    /// Three states and not a boolean so that "not known yet" is never drawn
+    /// as either claim.
+    ///
+    /// Last, and defaulted across the FFI, so a host's fixtures that predate
+    /// it still build.
+    #[serde(default)]
+    #[uniffi(default = None)]
+    pub encrypted: Option<bool>,
 }
 
 /// Who this app is signed in as, and where.
@@ -1556,10 +1574,11 @@ mod wire_format_golden {
             last_activity_ms: Some(1_700_000_000_000),
             runtime: None,
             membership: Membership::Joined,
+            encrypted: Some(true),
         }
     }
 
-    const ROOM_JSON: &str = r#"{"id":"!r:example.org","name":"Room","avatarUrl":null,"unread":0,"lastMessage":"hi","lastMessageIsOwn":false,"lastMessageNamesSender":false,"lastEventType":null,"lastActivityMs":1700000000000,"runtime":null,"membership":"joined"}"#;
+    const ROOM_JSON: &str = r#"{"id":"!r:example.org","name":"Room","avatarUrl":null,"unread":0,"lastMessage":"hi","lastMessageIsOwn":false,"lastMessageNamesSender":false,"lastEventType":null,"lastActivityMs":1700000000000,"runtime":null,"membership":"joined","encrypted":true}"#;
 
     #[test]
     fn membership_is_a_camel_case_string() {
@@ -1712,6 +1731,7 @@ mod wire_format_golden {
             last_activity_ms: Some(1_700_000_000_000),
             runtime: None,
             membership: Membership::Joined,
+            encrypted: Some(true),
         }
     }
 
