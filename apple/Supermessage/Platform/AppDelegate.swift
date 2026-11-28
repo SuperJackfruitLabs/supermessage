@@ -148,13 +148,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// it, or it was answered already — and the widget is redrawn without it.
     private static func answerFromWidget(roomId: String, eventId: String, optionId: String) async {
         guard let feed = WidgetFeed.shared() else { return }
+        // Read before the stores open. The intent asks for authentication, so
+        // this is true by the time it runs; a locked device here means that
+        // did not hold, and nothing is sent.
+        let unlocked = UIApplication.shared.isProtectedDataAvailable
         // The stores open, the app awake, and both let go of when it is done.
         let outcome = await StoreGuard.shared.hold("Answer from a widget") {
             await WidgetAnswering.answer(
-                roomId: roomId, eventId: eventId, optionId: optionId, feed: feed,
+                roomId: roomId, eventId: eventId, optionId: optionId, unlocked: unlocked, feed: feed,
                 via: CoreClient.shared, reload: { WidgetCenter.shared.reloadAllTimelines() })
         }
-        if outcome == .failed {
+        // Locked reads as failed to the reader: the answer was not sent, and
+        // the notice opens the room where they can give it.
+        if outcome == .failed || outcome == .locked {
             await LocalNotifier.postFailure(roomId: roomId)
         }
     }

@@ -7,6 +7,10 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- On iOS, a widget or Live Activity button that answers a permission or a gate now asks you to
+  unlock a locked iPhone first, as a notification's answer already did. The app also refuses to
+  send such an answer while the phone is locked.
+
 ## v0.1.6 — 2026-11-28
 
 - On macOS, v0.1.5 asked for the microphone at every call. Its app was not signed as a bundle,

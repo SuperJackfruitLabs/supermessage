@@ -32,6 +32,10 @@ A widget extension has no access to the core — no keychain, and a tight memory
 button runs **in the app's process**. Before sending, we ask whether the answer is still owed. A
 stale widget therefore opens no second decision after you answered elsewhere.
 
+An answer is yours to give, so a locked iPhone asks for Face ID, Touch ID or your passcode before a
+button sends anything. The app checks again that the phone is unlocked and, if it is not, sends
+nothing and tells you the answer did not go.
+
 ### Answered is not resolved
 
 This is the rule worth knowing. Tapping **Approve** sends your decision; it does not close the

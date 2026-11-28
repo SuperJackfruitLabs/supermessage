@@ -18,15 +18,26 @@ public enum WidgetAnswering {
         case notOwed
         /// It did not land. The decision is owed again.
         case failed
+        /// The device is locked. Nothing was read, marked or sent; the
+        /// decision is still owed and the widget still offers it.
+        case locked
     }
 
     /// Answer, and say how it went. `reload` is called whenever the snapshot
     /// changed, so the widgets redraw from it.
+    ///
+    /// `unlocked` is whether the device's protected data is available. The
+    /// intent already asks the system to authenticate before it runs
+    /// (`AnswerDecisionIntent.authenticationPolicy`); this is the second
+    /// check, in the app: the stored session can be read while the device is
+    /// locked (background sync and the notification extension need that), so
+    /// without it a tap that reached here locked would still send.
     public static func answer(
-        roomId: String, eventId: String, optionId: String, feed: WidgetFeed,
+        roomId: String, eventId: String, optionId: String, unlocked: Bool, feed: WidgetFeed,
         via client: any NotificationAnswering, within budget: Duration = NotificationAnswerer.budget,
         reload: @Sendable () -> Void
     ) async -> Outcome {
+        guard unlocked else { return .locked }
         guard let owed = feed.answer(roomId: roomId, eventId: eventId, optionId: optionId) else {
             // Redraw anyway: the widget was showing a button the snapshot no
             // longer has.

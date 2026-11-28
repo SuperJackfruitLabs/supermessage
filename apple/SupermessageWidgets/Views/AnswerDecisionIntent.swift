@@ -41,6 +41,12 @@ struct AnswerDecisionIntent: LiveActivityIntent {
     /// widget named, and means nothing without it.
     static var isDiscoverable: Bool { false }
     static var openAppWhenRun: Bool { false }
+    /// An answer is sent as the account, so it is the owner's to give: on a
+    /// locked device the system asks for Face ID, Touch ID or the passcode
+    /// before it runs this. The default (`.alwaysAllowed`) would run it from
+    /// the Lock Screen for whoever is holding the phone. A notification's
+    /// answer asks the same (`.authenticationRequired`, `LocalNotifier`).
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
 
     @Parameter(title: "Room") var roomId: String
     @Parameter(title: "Event") var eventId: String
