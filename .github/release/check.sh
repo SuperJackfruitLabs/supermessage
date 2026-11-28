@@ -2,7 +2,7 @@
 # SuperMessage's own release check: the release kit's check hook, run in the tag gate.
 #
 # The release ships every artifact of main CI's run whose name ends in the tagged commit's sha
-# (`artifact` in .github/release-config.json): the desktop installers and the Android debug APKs
+# (`artifact` in .github/release-config.json): the desktop installers and the Android release APKs
 # (.github/workflows/ci.yml, jobs desktop and android-apks). A pattern that matches less than
 # that still downloads, so a run missing one of them, or whose artifacts have expired, would
 # release without it, silently. This refuses the tag instead.

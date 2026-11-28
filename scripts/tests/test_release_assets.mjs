@@ -63,10 +63,39 @@ void describe('the release ships the desktop installers and the Android APKs', (
   void test('android-apks uploads the four per-ABI APKs, named as the releases name them, for 30 days', () => {
     const body = job('android-apks');
     assert.ok(body.includes('          for abi in arm64-v8a armeabi-v7a x86 x86_64; do\n'));
-    assert.ok(body.includes('"android/app/build/outputs/apk/debug/app-$abi-debug.apk"'));
-    assert.ok(body.includes('"android-dist/supermessage_${version}_android-$abi-debug.apk"'));
+    assert.ok(body.includes('"android/app/build/outputs/apk/release/app-$abi-release.apk" \\\n'));
+    assert.ok(body.includes('"android-dist/supermessage_${version}_android-$abi.apk"'));
     assert.ok(body.includes('./gradlew -q :app:printVersion'));
     assert.ok(body.includes('          name: android-apks-${{ github.sha }}\n          path: android-dist/\n          if-no-files-found: error\n          retention-days: 30\n'));
+  });
+
+  void test('what android-apks releases is the signed release build, never the debug one', () => {
+    const body = job('android-apks');
+    const collect = body.slice(body.indexOf('      - name: Collect the release APKs\n'));
+    // Nothing from the debug build reaches the released directory.
+    assert.ok(!/debug/.test(collect.slice(0, collect.indexOf('      - uses: actions/upload-artifact@v4'))));
+    // Built as the release type, with the signing config's environment, from the secrets.
+    const assemble = body.slice(body.indexOf('      - name: Assemble the signed release APKs\n'), body.indexOf('      - name: Remove the upload keystore\n'));
+    assert.ok(assemble.includes('        run: ./gradlew :app:assembleRelease\n'));
+    assert.ok(assemble.includes('          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/upload.jks\n'));
+    assert.ok(assemble.includes('          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}\n'));
+    // A missing keystore stops the job; it does not fall back to an unsigned build.
+    const install = body.slice(body.indexOf('      - name: Install the upload keystore\n'), body.indexOf('      - name: Assemble the signed release APKs\n'));
+    assert.match(install, /if \[ -z "\$KEYSTORE_BASE64" \]; then\n\s+echo "::error::[^\n]*\n\s+exit 1\n/);
+    // Each APK is verified, and the order is: sign, verify, collect, upload.
+    const order = ['Install the upload keystore', 'Assemble the signed release APKs', 'Remove the upload keystore',
+      'Check the release APKs are release builds, signed', 'Collect the release APKs'].map((name) => body.indexOf(`      - name: ${name}\n`));
+    assert.ok(order.every((at) => at > 0), 'a release step is missing');
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    assert.ok(order[4] < body.indexOf('          name: android-apks-${{ github.sha }}\n'));
+    const check = body.slice(order[3], order[4]);
+    assert.ok(check.includes('apksigner" verify --print-certs "$apk"'));
+    assert.ok(check.includes('*"Android Debug"*)'));
+    assert.ok(check.includes('*application-debuggable*)'));
+    // The signing config the job relies on is the one build.gradle.kts gives the release type.
+    const gradle = readFileSync(join(ROOT, 'android/app/build.gradle.kts'), 'utf8');
+    assert.match(gradle, /release \{\n\s+signingConfig = signingConfigs\.findByName\("upload"\)/);
+    assert.ok(gradle.includes('System.getenv("ANDROID_KEYSTORE_PATH")'));
   });
 
   void test('the kit accepts the config and its check hook', () => {

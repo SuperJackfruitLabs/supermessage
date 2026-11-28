@@ -13,6 +13,10 @@ to v0.1.2 predate this file.
 - A room that is not end-to-end encrypted now says **Not encrypted** in its header, on iOS, Android
   and desktop. On iOS, starting a new conversation with an agent first tells you it will not be
   encrypted, and lets you cancel. Which rooms are encrypted has not changed.
+- The Android APKs on a release are now the release build, signed with the project's key
+  (`supermessage_<version>_android-<abi>.apk`), where releases up to v0.1.6 carried the debug
+  build. Moving from a debug-signed APK to this one needs the old app uninstalled first, which
+  signs that device out; after that, each release installs over the one before.
 
 ## v0.1.6 — 2026-11-28
 
