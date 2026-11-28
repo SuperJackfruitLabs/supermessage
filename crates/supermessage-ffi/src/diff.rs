@@ -176,6 +176,7 @@ mod tests {
             last_activity_ms: Some(1_700_000_000_000),
             runtime: None,
             membership: Membership::Joined,
+            encrypted: None,
         })
     }
 

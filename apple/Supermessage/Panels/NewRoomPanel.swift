@@ -20,6 +20,9 @@ struct NewRoomPanel: View {
     @State private var busyWith: String?
     @State private var failure: String?
     @State private var showsAddress = false
+    /// A conversation about to be created unencrypted, held until the reader
+    /// has been told and has chosen to go on.
+    @State private var unencrypted: PendingRoom?
 
     init(session: Session, onOpen: @escaping (String) -> Void, onClose: @escaping () -> Void) {
         self.session = session
@@ -118,6 +121,21 @@ struct NewRoomPanel: View {
             JoinByAddress(session: session, onOpen: onOpen, onDone: { showsAddress = false })
                 .presentationDetents([.medium])
         }
+        // Said once, before the room exists, where the reader can still
+        // decide not to make it. After that the room's header says it.
+        .alert(
+            unencrypted?.notice.title ?? "",
+            isPresented: Binding(get: { unencrypted != nil }, set: { if !$0 { unencrypted = nil } }),
+            presenting: unencrypted
+        ) { pending in
+            Button("Start conversation") {
+                let person = pending.person
+                Task { await create(person) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.notice.body)
+        }
     }
 
     private func load() async {
@@ -125,7 +143,28 @@ struct NewRoomPanel: View {
         loading = false
     }
 
+    /// Open the conversation with `person`. One that already exists opens
+    /// at once. A new one that the core will create unencrypted
+    /// (`newRoomNotice`) waits for the reader to be told first; any other is
+    /// created straight away, as before.
     private func open(_ person: PersonDto) async {
+        busyWith = person.userId
+        if let roomId = await session.existingConversation(with: person) {
+            busyWith = nil
+            onOpen(roomId)
+            onClose()
+            return
+        }
+        if let notice = newRoomNotice(invite: [person.userId]) {
+            busyWith = nil
+            unencrypted = PendingRoom(person: person, notice: notice)
+            return
+        }
+        busyWith = nil
+        await create(person)
+    }
+
+    private func create(_ person: PersonDto) async {
         busyWith = person.userId
         defer { busyWith = nil }
         switch await session.openConversation(with: person) {
@@ -136,6 +175,12 @@ struct NewRoomPanel: View {
             failure = message
         }
     }
+}
+
+/// A person whose new conversation would be unencrypted, and what to say.
+private struct PendingRoom {
+    let person: PersonDto
+    let notice: NewRoomNotice
 }
 
 /// One row of the directory: who they are, and where they run.

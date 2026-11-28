@@ -744,6 +744,7 @@ mod tests {
             last_activity_ms: at,
             runtime: None,
             membership,
+            encrypted: None,
         });
         row.identity.name = format!("Room {id}");
         row.preview = Some(RoomPreview {

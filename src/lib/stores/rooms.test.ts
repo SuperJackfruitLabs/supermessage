@@ -44,6 +44,7 @@ function summary(id: string, membership: Membership): RoomSummary {
     lastActivityMs: null,
   runtime: null,
     membership,
+    encrypted: true,
   };
 }
 

@@ -71,6 +71,7 @@ pub mod question_v2;
 pub mod recovery;
 pub mod rich;
 pub mod room_cast;
+pub mod room_encryption;
 pub mod room_identity;
 pub mod room_info;
 pub mod room_preview;

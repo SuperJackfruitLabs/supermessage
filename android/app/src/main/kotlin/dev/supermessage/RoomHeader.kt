@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import uniffi.supermessage_core.RoomRow
 import uniffi.supermessage_core.RoomStatus
+import uniffi.supermessage_ffi.roomNotEncryptedLabel
 
 /**
  * The count line under a room's name: `"1 member"` or `"N members"`, and
@@ -48,12 +49,18 @@ fun RoomHeader(
     modifier: Modifier = Modifier,
 ) {
     val name = row.identity.name
+    // "Not encrypted" for a room known to be in the clear, for as long as the
+    // reader is in it; the words and the rule are the core's.
+    val notEncrypted = roomNotEncryptedLabel(row.room.encrypted)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("room-header")
             .clickable(onClickLabel = "About this room", onClick = onOpenInfo)
-            .semantics(mergeDescendants = true) { contentDescription = "$name, about this room" }
+            .semantics(mergeDescendants = true) {
+                contentDescription =
+                    if (notEncrypted == null) "$name, about this room" else "$name, $notEncrypted, about this room"
+            }
             .padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -71,6 +78,16 @@ fun RoomHeader(
         } else memberCountLabel(memberCount)?.let { label ->
             Text(
                 text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = SupermessageTheme.colors.contentMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (notEncrypted != null) {
+            Text(
+                text = notEncrypted,
+                modifier = Modifier.testTag("room-not-encrypted"),
                 style = MaterialTheme.typography.labelSmall,
                 color = SupermessageTheme.colors.contentMuted,
                 maxLines = 1,

@@ -12,14 +12,30 @@
     status: RoomStatus | null;
     word: string | null;
     members: number | null;
+    /**
+     * "Not encrypted" for a room known to be in the clear (`notEncryptedLabel`), else `null`.
+     * Drawn beside the line above, never instead of it, and for as long as it is true.
+     */
+    notEncrypted?: string | null;
   }
 
-  let { status, word, members }: Props = $props();
+  let { status, word, members, notEncrypted = null }: Props = $props();
   const count = $derived(memberCountLabel(members));
 </script>
 
-{#if status !== null && word !== null}
-  <div class="flex min-w-0"><StatusPill {status} {word} /></div>
-{:else if count !== null}
-  <p class="truncate text-meta text-content-muted" data-testid="member-count">{count}</p>
+{#snippet line()}
+  {#if status !== null && word !== null}
+    <div class="flex min-w-0"><StatusPill {status} {word} /></div>
+  {:else if count !== null}
+    <p class="truncate text-meta text-content-muted" data-testid="member-count">{count}</p>
+  {/if}
+{/snippet}
+
+{#if notEncrypted !== null}
+  <div class="flex min-w-0 items-center gap-2">
+    {@render line()}
+    <p class="shrink-0 text-meta text-content-muted" data-testid="not-encrypted">{notEncrypted}</p>
+  </div>
+{:else}
+  {@render line()}
 {/if}

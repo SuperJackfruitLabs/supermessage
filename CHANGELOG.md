@@ -10,6 +10,9 @@ to v0.1.2 predate this file.
 - On iOS, a widget or Live Activity button that answers a permission or a gate now asks you to
   unlock a locked iPhone first, as a notification's answer already did. The app also refuses to
   send such an answer while the phone is locked.
+- A room that is not end-to-end encrypted now says **Not encrypted** in its header, on iOS, Android
+  and desktop. On iOS, starting a new conversation with an agent first tells you it will not be
+  encrypted, and lets you cancel. Which rooms are encrypted has not changed.
 
 ## v0.1.6 — 2026-11-28
 

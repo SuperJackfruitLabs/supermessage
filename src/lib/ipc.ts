@@ -152,6 +152,13 @@ export interface RoomSummary {
    * both the roster row and the room pane branch on it (issue #1).
    */
   membership: Membership;
+  /**
+   * Whether the room is end-to-end encrypted, as its own state says: `true`,
+   * `false` when it is known to be in the clear, `null` while the core has
+   * not seen enough of the room's state to say. The header marks only
+   * `false` (`notEncryptedLabel`). Mirrors `RoomSummary::encrypted`.
+   */
+  encrypted: boolean | null;
 }
 
 /**

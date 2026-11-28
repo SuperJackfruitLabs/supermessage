@@ -84,6 +84,7 @@ pub fn project_room_parts(
     last_activity_ms: Option<u64>,
     membership: Membership,
     topic: Option<&str>,
+    encrypted: Option<bool>,
 ) -> RoomSummary {
     let (last_message, last_message_is_own, last_message_names_sender, last_event_type) =
         match preview {
@@ -109,6 +110,25 @@ pub fn project_room_parts(
             .and_then(crate::display_name::parse_runtime)
             .map(|(harness, host)| crate::dto::RuntimeDto { harness, host }),
         membership,
+        encrypted,
+    }
+}
+
+/// Maps the SDK's `EncryptionState` onto [`RoomSummary::encrypted`].
+///
+/// `Unknown` is the SDK saying it has not yet seen whether the room carries
+/// `m.room.encryption`, and it stays `None`: reporting it as "not encrypted"
+/// would put a warning on an encrypted room for as long as its state is
+/// still arriving, and reporting it as encrypted would be the silence this
+/// field exists to end.
+///
+/// The variants are matched by name, with no wildcard, so that a state a
+/// future SDK release adds is a compile error here rather than a guess.
+fn project_encryption(state: matrix_sdk::EncryptionState) -> Option<bool> {
+    match state {
+        matrix_sdk::EncryptionState::Encrypted => Some(true),
+        matrix_sdk::EncryptionState::NotEncrypted => Some(false),
+        matrix_sdk::EncryptionState::Unknown => None,
     }
 }
 
@@ -538,6 +558,8 @@ pub fn project_room(item: &RoomListItem, preview: Option<MessagePreview>) -> Roo
         last_activity_ms,
         project_membership(item.state()),
         topic.as_deref(),
+        // Cached room state, like the topic above.
+        project_encryption(item.encryption_state()),
     )
 }
 
@@ -1016,9 +1038,44 @@ mod tests {
             None,
             Membership::Joined,
             None,
+            None,
         );
         assert_eq!(summary.name, "!abc:example.org");
         assert_eq!(summary.id, "!abc:example.org");
+    }
+
+    #[test]
+    fn room_summary_carries_the_encryption_state_it_is_given() {
+        let with = |encrypted| {
+            project_room_parts(
+                "!abc:example.org",
+                None,
+                None,
+                0,
+                None,
+                None,
+                Membership::Joined,
+                None,
+                encrypted,
+            )
+            .encrypted
+        };
+        assert_eq!(with(Some(true)), Some(true));
+        assert_eq!(with(Some(false)), Some(false));
+        assert_eq!(with(None), None);
+    }
+
+    #[test]
+    fn an_unencrypted_room_is_reported_as_such_and_an_unknown_one_as_neither() {
+        use matrix_sdk::EncryptionState;
+        assert_eq!(project_encryption(EncryptionState::Encrypted), Some(true));
+        assert_eq!(
+            project_encryption(EncryptionState::NotEncrypted),
+            Some(false)
+        );
+        // Not "not encrypted": the state has not arrived, and a warning on
+        // an encrypted room that is still loading would be a false one.
+        assert_eq!(project_encryption(EncryptionState::Unknown), None);
     }
 
     #[test]
@@ -1031,6 +1088,7 @@ mod tests {
             None,
             None,
             Membership::Joined,
+            None,
             None,
         );
         assert_eq!(summary.name, "Ops");
@@ -1053,6 +1111,7 @@ mod tests {
             Some(1_700_000_000_000),
             Membership::Joined,
             None,
+            None,
         );
         assert_eq!(summary.avatar_url.as_deref(), Some("mxc://example.org/abc"));
         assert_eq!(summary.last_message.as_deref(), Some("hello"));
@@ -1074,6 +1133,7 @@ mod tests {
             }),
             None,
             Membership::Joined,
+            None,
             None,
         );
         assert_eq!(summary.last_message.as_deref(), Some("Approval needed"));
@@ -1104,6 +1164,7 @@ mod tests {
             None,
             Membership::Joined,
             None,
+            None,
         );
         assert!(summary.last_message_is_own);
         assert!(summary.last_message_names_sender);
@@ -1125,6 +1186,7 @@ mod tests {
             None,
             Membership::Joined,
             None,
+            None,
         );
         assert_eq!(summary.last_message, None);
         assert!(!summary.last_message_is_own);
@@ -1139,7 +1201,17 @@ mod tests {
     }
 
     fn room_summary(id: &str) -> RoomSummary {
-        project_room_parts(id, None, None, 0, None, None, Membership::Joined, None)
+        project_room_parts(
+            id,
+            None,
+            None,
+            0,
+            None,
+            None,
+            Membership::Joined,
+            None,
+            None,
+        )
     }
 
     #[test]

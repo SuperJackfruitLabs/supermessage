@@ -324,6 +324,15 @@ export function createRoomsStore(deps: RoomsStoreDeps = defaultDeps) {
       if (selectedId === null) return null;
       return rooms.find((row) => row.room.id === selectedId)?.affordance ?? null;
     },
+    /**
+     * Whether the selected room is encrypted: `false` only when it is known to be in the
+     * clear, `null` when nothing is selected, the roster no longer lists it, or its state
+     * has not arrived.
+     */
+    get selectedEncrypted(): boolean | null {
+      if (selectedId === null) return null;
+      return rooms.find((row) => row.room.id === selectedId)?.room.encrypted ?? null;
+    },
     get selectedMembership(): Membership | null {
       if (selectedId === null) return null;
       return rooms.find((row) => row.room.id === selectedId)?.room.membership ?? null;

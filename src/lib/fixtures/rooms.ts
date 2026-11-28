@@ -45,6 +45,7 @@ export function roomSummary(overrides: Partial<RoomSummary> = {}): RoomSummary {
     lastActivityMs: null,
     runtime: null,
     membership: "joined" as Membership,
+    encrypted: true,
     ...overrides,
   };
 }

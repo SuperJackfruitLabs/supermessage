@@ -58,7 +58,7 @@
   import AcknowledgementDock from "$lib/components/composer/AcknowledgementDock.svelte";
   import { turnAgentName } from "$lib/stores/liveTurn";
   import RoomHeaderLine from "$lib/components/RoomHeaderLine.svelte";
-  import { createHeaderStatus, headerRows, headerTurnFlag } from "$lib/components/roomHeaderView";
+  import { createHeaderStatus, headerRows, headerTurnFlag, notEncryptedLabel } from "$lib/components/roomHeaderView";
   import type { RoomStatus } from "$lib/ipc";
   import { railEntries } from "$lib/components/spacesRailView";
   import KeptPane from "$lib/components/KeptPane.svelte";
@@ -1406,7 +1406,12 @@
                     </span>
                   {/if}
                 </div>
-                <RoomHeaderLine status={headerStatus} word={headerWord} members={headerMembers} />
+                <RoomHeaderLine
+                  status={headerStatus}
+                  word={headerWord}
+                  members={headerMembers}
+                  notEncrypted={notEncryptedLabel(roomsStore.selectedEncrypted)}
+                />
               </div>
             </div>
             <div class="flex shrink-0 items-center gap-3">

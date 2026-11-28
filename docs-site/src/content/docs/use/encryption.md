@@ -19,9 +19,14 @@ agent out.
 The rule applies when the room is created. Inviting an agent into a room that is already
 encrypted does not change the room.
 
+The app says so twice. On iOS, starting a new conversation with an agent first shows a notice that
+it will not be encrypted, and you can cancel there. And on iOS, Android and desktop, a room that is
+not encrypted says **Not encrypted** in its header for as long as you are in it, whoever created
+it. A room whose state has not loaded yet says nothing either way.
+
 **Rooms an agent opens with you — a direct message from an agent, for instance — are created by
-AgentPod, not by this client**, so whether they are encrypted is AgentPod's decision. The
-"Encryption enabled" line described below is how you can tell for any room.
+AgentPod, not by this client**, so whether they are encrypted is AgentPod's decision. The header,
+and the "Encryption enabled" line described below, are how you can tell for any room.
 
 ## "Encrypted message" placeholders
 
