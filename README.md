@@ -107,14 +107,14 @@ handling requires a compatible bridge on the receiving side.
 
 ## Installing
 
-Choose an asset from the [v0.1.6 release](https://github.com/SuperJackfruitLabs/supermessage/releases/tag/v0.1.6) (2026-11-28):
+Choose an asset from the [v0.1.7 release](https://github.com/SuperJackfruitLabs/supermessage/releases/tag/v0.1.7) (2026-11-29):
 
 | Platform | Download |
 | --- | --- |
 | Linux x86_64 | `.deb`, `.rpm` or `.AppImage` |
 | macOS, Apple Silicon and Intel | Universal `.dmg` |
 | Windows x64 | Setup `.exe` or `.msi` |
-| Android | `.apk`, one per ABI (arm64-v8a, armeabi-v7a, x86, x86_64), for sideloading only; debug-signed in v0.1.6 |
+| Android | `.apk`, one per ABI (arm64-v8a, armeabi-v7a, x86, x86_64), for sideloading only; signed with the project's key from v0.1.7 |
 | iOS | TestFlight build, invite-only; no App Store release |
 
 The source capability table above may include changes newer than a download.

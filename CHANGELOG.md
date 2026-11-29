@@ -7,6 +7,8 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+## v0.1.7 — 2026-11-29
+
 - Sign in with OAuth 2.0 (MSC3861), on iOS, Android and desktop, when your homeserver offers it:
   the sign-in screen offers it beside password only when the homeserver advertises an
   authorization server that lets clients register. The sign-in runs in the system browser (a
