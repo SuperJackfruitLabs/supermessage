@@ -158,6 +158,9 @@ matrix-sdk = { version = "=0.19.1", features = ["testing"] }
 wiremock = "0.6"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
 matrix-sdk-test = "=0.19.1"
+# The other account's device in `tests/recovery_after_relaunch.rs`, and the
+# backup key it enables. Already in the tree under matrix-sdk.
+matrix-sdk-crypto = "=0.19.1"
 # treaty_urls checks the vendored URL shapes' patterns. Already in the tree (see
 # `cargo tree -i regex`).
 regex = "1"

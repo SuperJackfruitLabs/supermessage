@@ -16,10 +16,13 @@
 //! their devices has lost the history, which is the honest cost of the
 //! guarantee.
 
+use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::CrossSigningResetAuthType;
+use matrix_sdk::event_cache::DecryptionRetryRequest;
 use matrix_sdk::ruma::api::client::uiaa;
 use matrix_sdk::Client;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use super::error::{CoreError, CoreResult};
@@ -66,7 +69,91 @@ pub async fn recover(client: &Client, recovery_key: &str) -> CoreResult<()> {
         .recovery()
         .recover(key)
         .await
-        .map_err(|e| CoreError::Protocol(e.to_string()))
+        .map_err(|e| CoreError::Protocol(e.to_string()))?;
+    retry_undecryptable(client).await;
+    Ok(())
+}
+
+/// Ask the event cache to decrypt again every message this device could not
+/// read, in every joined room, now that the backup can supply the keys.
+///
+/// **Why the SDK's own retry is not enough.** With
+/// `BackupDownloadStrategy::AfterDecryptionFailure` a key is fetched from the
+/// backup only when a decryption is *attempted* and fails. Every attempt made
+/// before the recovery key was entered failed while backups were still off,
+/// and the download task drops those requests. When backups turn on, the
+/// event cache's redecryptor retries what it holds **in memory** and nothing
+/// else. After the app has been relaunched between sign-in and the recovery
+/// key, no room's events are in memory, so no attempt is made, no key is
+/// downloaded, and each room keeps the preview it had while its messages were
+/// unreadable: no last message, because an undecryptable event is never a
+/// room's latest event. Opening the room fixes it only because the timeline
+/// makes the attempt. Reproduced against tuwunel 2.1.0 with matrix-sdk 0.19.1.
+///
+/// Loading each room's event cache puts its recent events in memory, and the
+/// explicit request makes the redecryptor try each undecryptable session from
+/// the store. That try is what triggers the download; the key's arrival then
+/// redecrypts the events, and the event cache recounts the room's unread
+/// messages over the decrypted ones.
+///
+/// **Redecrypting is not enough for the preview.** The SDK's `LatestEvents`
+/// recomputes a room's latest event only for rooms it listens to, and it
+/// starts listening to a room when a sync carries an update for it or the
+/// room list subscribes to it. A quiet room after a relaunch gets neither, so
+/// its events were redecrypted while its preview stayed blank — the second
+/// half of the same report. Each room with something to retry is therefore
+/// registered with `LatestEvents` before the request goes out.
+///
+/// Best effort: a room whose cache cannot be read is skipped, because the
+/// recovery itself already succeeded and the room will still repair itself
+/// when opened.
+pub async fn retry_undecryptable(client: &Client) {
+    let event_cache = client.event_cache();
+    let latest_events = client.latest_events().await;
+    for room in client.joined_rooms() {
+        let Ok((cache, _handles)) = room.event_cache().await else {
+            continue;
+        };
+        let Ok(events) = cache.events().await else {
+            continue;
+        };
+        let utd_session_ids = undecryptable_sessions(&events);
+        if utd_session_ids.is_empty() {
+            continue;
+        }
+        tracing::debug!(
+            room = %room.room_id(),
+            sessions = utd_session_ids.len(),
+            "asking the event cache to retry undecryptable events after recovery"
+        );
+        if let Err(error) = latest_events.listen_to_room(room.room_id()).await {
+            tracing::warn!(room = %room.room_id(), ?error, "could not follow the room's latest event");
+        }
+        event_cache.request_decryption(DecryptionRetryRequest {
+            room_id: room.room_id().to_owned(),
+            utd_session_ids,
+            refresh_info_session_ids: BTreeSet::new(),
+        });
+    }
+}
+
+/// The megolm session ids of the events among `events` that could not be
+/// decrypted.
+fn undecryptable_sessions(events: &[TimelineEvent]) -> BTreeSet<String> {
+    events
+        .iter()
+        .filter(|event| event.kind.is_utd())
+        .filter_map(|event| {
+            event
+                .raw()
+                .get_field::<serde_json::Value>("content")
+                .ok()
+                .flatten()?
+                .get("session_id")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 /// How long to wait for the first sync to say what recovery state we are in.

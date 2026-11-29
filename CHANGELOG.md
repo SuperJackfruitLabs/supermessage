@@ -7,6 +7,11 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- After you enter your recovery key on a new device, the room list now shows each encrypted room's
+  last message without your opening the room first. Until now a room stayed blank until it was
+  opened or got a new message if the app had been closed or relaunched since sign-in. This applies
+  on iOS, Android and desktop.
+
 ## v0.1.7 — 2026-11-29
 
 - Sign in with OAuth 2.0 (MSC3861), on iOS, Android and desktop, when your homeserver offers it:
