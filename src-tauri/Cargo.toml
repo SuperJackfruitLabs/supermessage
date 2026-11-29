@@ -34,7 +34,9 @@ serde_json = "1"
 
 # Matrix core. Default features give e2e-encryption + automatic room key
 # forwarding + the SQLite stores; `markdown` for formatted message bodies.
-matrix-sdk = { version = "=0.19.1", features = ["markdown", "bundled-sqlite"] }
+# `local-server`: the loopback redirect an OAuth sign-in comes back to
+# (commands_oauth). Its axum and tower are already in the tree.
+matrix-sdk = { version = "=0.19.1", features = ["markdown", "bundled-sqlite", "local-server"] }
 matrix-sdk-ui = "=0.19.1"
 # Direct deps on the diff/collection types that already flow through
 # matrix-sdk transitively (eyeball_im::Vector re-exports imbl::Vector); pinned

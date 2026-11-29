@@ -136,6 +136,12 @@ export function createRoomsStore(deps: RoomsStoreDeps = defaultDeps) {
     sessionActive = true;
   }
 
+  /** Signs in with OAuth 2.0, and records that a session is now established. */
+  async function oauthLogin(homeserver: string): Promise<void> {
+    await commands.oauthLogin(homeserver);
+    sessionActive = true;
+  }
+
   /**
    * Restores a persisted session, or reports that there was none.
    *
@@ -342,6 +348,7 @@ export function createRoomsStore(deps: RoomsStoreDeps = defaultDeps) {
     declineInvitation,
     leave,
     login,
+    oauthLogin,
     restoreSession,
     logout,
     /** Stops the room-list subscription for good (e.g. app teardown). Unused today; kept reachable rather than discarded. */

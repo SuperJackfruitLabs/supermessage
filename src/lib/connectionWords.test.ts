@@ -9,6 +9,10 @@ describe("connectionSubtitle", () => {
     expect(connectionSubtitle("error")).toBe("Reconnecting…");
   });
 
+  it("says when the homeserver ended the session", () => {
+    expect(connectionSubtitle("signed_out")).toBe("Signed out");
+  });
+
   it("says nothing when live", () => {
     expect(connectionSubtitle("live")).toBeNull();
   });

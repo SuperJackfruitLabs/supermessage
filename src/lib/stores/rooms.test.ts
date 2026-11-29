@@ -84,6 +84,9 @@ function makeFakeSessionCommands(onArm: () => void) {
       onArm();
       return true;
     }),
+    oauthLogin: vi.fn(async (_homeserver: string) => {
+      onArm();
+    }),
   };
 }
 

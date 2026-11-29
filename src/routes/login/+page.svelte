@@ -1,9 +1,9 @@
 <script lang="ts">
-  // First screen a user sees. `m.login.password` only — the target
-  // homeserver (id.agentpod.dev, tuwunel) advertises no SSO/OIDC flow, so
-  // this is a plain homeserver/username/password form. That is the login
-  // path, not a stopgap: matrix-authentication-service is not coming
-  // (`charter → decisions/2026-08-30-matrix-identity-without-mas.md`).
+  // First screen a user sees: homeserver, username and password, always.
+  // When the homeserver advertises OAuth 2.0 sign-in (`login_options`, asked
+  // whenever the address changes), a second button signs in through the
+  // homeserver's own page in the system browser instead
+  // (`commands_oauth.rs`). Nothing here names what is behind that page.
   //
   // Goes through `roomsStore.login`, never `ipc.ts` directly: the core
   // restarts its room-list sequence counter on every login, and only
@@ -15,8 +15,8 @@
   import { markFreshSignIn } from "$lib/stores/freshSignIn";
   import { browserOnboarding } from "$lib/onboarding";
   import Welcome from "$lib/components/Welcome.svelte";
-  import type { CoreError } from "$lib/ipc";
-  import { loginMessage } from "./loginMessage";
+  import { loginOptions, oauthLoginAbort, type CoreError } from "$lib/ipc";
+  import { loginMessage, oauthLoginMessage } from "./loginMessage";
   import { createLoginGate } from "./loginGate";
 
   // The welcome until it has been passed once on this install, then the form.
@@ -32,6 +32,48 @@
   const canSubmit = $derived(
     !submitting && homeserver.trim() !== "" && username.trim() !== "" && password !== "",
   );
+
+  // Whether this homeserver offers OAuth sign-in, asked again (debounced)
+  // whenever the address changes. A stale answer for an address that has
+  // since changed is dropped.
+  let offersOAuth = $state(false);
+  let waitingForBrowser = $state(false);
+  $effect(() => {
+    const asked = homeserver.trim();
+    offersOAuth = false;
+    if (asked === "") return;
+    const timer = setTimeout(() => {
+      loginOptions(asked)
+        .then((options) => {
+          if (homeserver.trim() === asked) offersOAuth = options.oauth;
+        })
+        .catch(() => {
+          // Password stays on offer; its own attempt reports what is wrong.
+        });
+    }, 400);
+    return () => clearTimeout(timer);
+  });
+
+  async function handleOAuth(): Promise<void> {
+    if (submitting || homeserver.trim() === "") return;
+    submitting = true;
+    waitingForBrowser = true;
+    errorMessage = null;
+    try {
+      await roomsStore.oauthLogin(homeserver.trim());
+      gate.signedIn();
+      await goto("/");
+    } catch (err) {
+      errorMessage = oauthLoginMessage(err as CoreError);
+    } finally {
+      submitting = false;
+      waitingForBrowser = false;
+    }
+  }
+
+  function cancelOAuth(): void {
+    void oauthLoginAbort();
+  }
 
   async function handleSubmit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -123,8 +165,26 @@
         disabled={!canSubmit}
         class="rounded-control bg-accent px-4 py-2 text-sm font-medium text-accent-content transition-opacity disabled:opacity-60"
       >
-        {submitting ? "Signing in…" : "Sign in"}
+        {submitting && !waitingForBrowser ? "Signing in…" : "Sign in"}
       </button>
+
+      {#if offersOAuth}
+        {#if waitingForBrowser}
+          <p class="text-center text-sm text-content-muted" role="status">
+            Finish signing in in your browser.
+            <button type="button" class="underline" onclick={cancelOAuth}>Cancel</button>
+          </p>
+        {:else}
+          <button
+            type="button"
+            disabled={submitting}
+            onclick={handleOAuth}
+            class="rounded-control border border-border px-4 py-2 text-sm font-medium text-content transition-opacity disabled:opacity-60"
+          >
+            Sign in with your homeserver
+          </button>
+        {/if}
+      {/if}
     </form>
   </div>
 </main>

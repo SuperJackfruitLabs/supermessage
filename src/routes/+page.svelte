@@ -1023,6 +1023,13 @@
     }
   }
 
+  // The homeserver ended an OAuth session and refreshing could not bring it
+  // back (`core::auth::oauth::spawn_expiry_watch`): sign out here too, and
+  // the sign-in screen asks for a fresh sign-in.
+  $effect(() => {
+    if (connectionStore.state === "signed_out") void signOut();
+  });
+
   // Swallows every error and always navigates to /login, so SignOutConfirm's
   // inline failure branch is unreachable in the app (by design).
   async function signOut(): Promise<void> {

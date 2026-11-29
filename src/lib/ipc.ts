@@ -652,8 +652,12 @@ export interface CoreError {
  * Nothing currently emits `"syncing"` — the UI is expected to treat every
  * non-`"live"` state the same — but it stays in the type because the core
  * doc comments reserve it for future use.
+ *
+ * `"signed_out"` is `ConnectionPayload::signed_out`: the homeserver ended an
+ * OAuth session and refreshing could not bring it back, so the app signs out
+ * and asks for a sign-in.
  */
-export type ConnectionState = "offline" | "syncing" | "live" | "error";
+export type ConnectionState = "offline" | "syncing" | "live" | "error" | "signed_out";
 
 /** Mirrors the `ConnectionPayload` struct emitted on `sm://connection`. */
 export interface ConnectionPayload {
@@ -1387,7 +1391,35 @@ export function makeSessionCommands(onArm: () => void) {
       onArm();
       return invoke<boolean>("restore_session");
     },
+    /**
+     * Signs in with OAuth 2.0 in the system browser, and starts streaming as
+     * `login` does. Resolves once the browser has come back and the session
+     * is up; rejects with an `auth` error when the person declined or
+     * cancelled.
+     */
+    async oauthLogin(homeserver: string): Promise<void> {
+      onArm();
+      await invoke<void>("oauth_login", { homeserver });
+    },
   };
+}
+
+/** How a homeserver lets people sign in (`core::auth::oauth::LoginOptions`). */
+export interface LoginOptions {
+  /** Always true. */
+  password: boolean;
+  /** The homeserver advertises OAuth 2.0 sign-in. */
+  oauth: boolean;
+}
+
+/** Asks `homeserver` how it lets people sign in. Touches no store. */
+export async function loginOptions(homeserver: string): Promise<LoginOptions> {
+  return invoke<LoginOptions>("login_options", { homeserver });
+}
+
+/** Gives up an OAuth sign-in under way. A no-op when there is none. */
+export async function oauthLoginAbort(): Promise<void> {
+  await invoke<void>("oauth_login_abort");
 }
 
 /** Logs out, clearing the session, secrets and local stores. */
