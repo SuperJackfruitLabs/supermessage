@@ -26,6 +26,7 @@ mod commands;
 #[cfg(desktop)]
 mod commands_call;
 mod commands_notify;
+mod commands_oauth;
 mod commands_session;
 mod commands_voice;
 mod host;
@@ -60,6 +61,7 @@ use crate::commands_notify::{
     notification_clear_all, notification_delivers, notification_permission, notification_post,
     notifications_for_focused, notifications_for_roster, send_gate_decision_to, turn_card,
 };
+use crate::commands_oauth::{login_options, oauth_login, oauth_login_abort, OAuthLoginState};
 use crate::commands_session::{
     account, blocked_users, direct_room_with, ignore_user, known_people, people_label,
     report_event, report_reason_remaining, report_room, report_user, room_inviter,
@@ -331,6 +333,7 @@ pub fn run() {
             // all three must see the *one* map the session owns.
             app.manage(session.staged_attachments());
             app.manage(session);
+            app.manage(OAuthLoginState::default());
             // Calls: off until the page sends the setting (`calls_set_enabled`).
             #[cfg(desktop)]
             commands_call::install(app.handle());
@@ -421,6 +424,9 @@ pub fn run() {
             send_gate_decision_to,
             connection_state,
             login,
+            login_options,
+            oauth_login,
+            oauth_login_abort,
             restore_session,
             logout,
             recovery_state,

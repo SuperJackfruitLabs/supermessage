@@ -45,6 +45,7 @@ import uniffi.supermessage_core.SearchResultDto
 import uniffi.supermessage_core.TimelineRow
 import uniffi.supermessage_ffi.FfiEvent
 import uniffi.supermessage_ffi.FfiException
+import uniffi.supermessage_ffi.LoginOptions
 import uniffi.supermessage_ffi.collectMentions
 
 /**
@@ -386,6 +387,82 @@ class Session(
             _failure.value = "Couldn't sign in."
         } finally {
             // A sign-in that never got as far as asking for a key has nothing to wait for.
+            if (!handedOff) _recoverySettled.value = true
+        }
+    }
+
+    /**
+     * How [homeserver] lets people sign in: password always, OAuth when it advertises it. Password
+     * alone when the homeserver cannot be asked; the password attempt reports what is wrong.
+     */
+    suspend fun loginOptions(homeserver: String): LoginOptions =
+        try {
+            client.loginOptions(homeserver)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LoginOptions(password = true, oauth = false)
+        }
+
+    /** The redirect scheme of the OAuth sign-in under way, or `null` when there is none. */
+    private var oauthScheme: String? = null
+
+    /**
+     * Starts an OAuth 2.0 sign-in: registers with [homeserver] and returns the page for a Custom Tab
+     * to open, or `null` (with [failure] set) when it could not start. The sign-in ends when the
+     * browser is redirected back and the activity hands that link to [finishOAuth].
+     */
+    suspend fun beginOAuth(homeserver: String): String? {
+        _failure.value = null
+        return try {
+            val start = client.oauthLoginStart(homeserver)
+            oauthScheme = start.callbackScheme
+            start.url
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FfiException) {
+            _failure.value = ErrorPresenter.message(e)
+            null
+        } catch (e: Exception) {
+            _failure.value = "Couldn't sign in."
+            null
+        }
+    }
+
+    /** Whether [link] is the redirect that ends the OAuth sign-in under way. */
+    fun isOAuthCallback(link: String): Boolean {
+        val scheme = oauthScheme ?: return false
+        return link.startsWith("$scheme:")
+    }
+
+    /** Finishes the OAuth sign-in with the link the browser was redirected to, as [signIn] would. */
+    suspend fun finishOAuth(link: String) {
+        if (!isOAuthCallback(link)) return
+        oauthScheme = null
+        _failure.value = null
+        _recoverySettled.value = false
+        var handedOff = false
+        try {
+            pump.finish()
+            drainJob?.cancel()
+            drainJob = null
+            pump.reset()
+            rooms.resume()
+            client.oauthLoginFinish(callbackUrl = link, sink = pump)
+            setPhase(Phase.SIGNED_IN)
+            bindSafety(adoptLegacy = false)
+            beginDraining()
+            load()
+            handedOff = true
+            setUpRecoveryIfNeeded()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FfiException) {
+            // The person declined, or the code is stale: not a wrong password.
+            _failure.value = if (e is FfiException.Auth) "Sign-in was not completed." else ErrorPresenter.message(e)
+        } catch (e: Exception) {
+            _failure.value = "Couldn't sign in."
+        } finally {
             if (!handedOff) _recoverySettled.value = true
         }
     }
@@ -1316,7 +1393,19 @@ class Session(
      * `CoreEvent` is a closed enum.
      */
     private fun handle(event: FfiEvent): Unit = when (event) {
-        is FfiEvent.Connection -> connection.apply(event.state)
+        is FfiEvent.Connection -> {
+            connection.apply(event.state)
+            // The homeserver ended an OAuth session and refreshing could not bring it back
+            // (`core::auth::oauth::spawn_expiry_watch`): sign out here too, and the sign-in screen
+            // asks for a fresh sign-in.
+            if (event.state.state == "signed_out" && phase.value == Phase.SIGNED_IN) {
+                scope.launch {
+                    signOut()
+                    _failure.value = "Your session ended. Sign in again."
+                }
+            }
+            Unit
+        }
         is FfiEvent.RoomsDiff -> rooms.handle(event.envelope)
         is FfiEvent.TimelineDiff -> {
             timeline.handle(event.envelope)

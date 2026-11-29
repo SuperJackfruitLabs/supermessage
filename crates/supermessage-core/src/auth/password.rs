@@ -1,11 +1,8 @@
-//! Password login: the only [`AuthProvider`] implementation today.
+//! Password login (`m.login.password`).
 //!
-//! The target homeserver (`id.agentpod.dev`) runs **tuwunel** and advertises
-//! `m.login.application_service`, `m.login.token` and `m.login.password` — no
-//! SSO, no native OIDC. This is not a stopgap awaiting
-//! matrix-authentication-service: MAS is Synapse-family, the homeserver is not
-//! Synapse, and it is not coming
-//! (`charter → decisions/2026-08-30-matrix-identity-without-mas.md`).
+//! Offered on every homeserver, beside OAuth where the homeserver advertises
+//! it (see [`super::oauth`]). Its stored session lives under
+//! [`KEY_SESSION`], which is how a restore tells it from an OAuth one.
 
 use async_trait::async_trait;
 use matrix_sdk::store::RoomLoadSettings;
@@ -18,9 +15,10 @@ use crate::secrets::{SecretStore, KEY_SESSION, KEY_STORE_PASSPHRASE};
 /// Logs in and restores sessions using `m.login.password`.
 pub struct PasswordAuth;
 
-#[async_trait]
-impl AuthProvider for PasswordAuth {
-    async fn login(&self, client: &Client, username: &str, password: &str) -> CoreResult<()> {
+impl PasswordAuth {
+    /// Logs in fresh with a username and password, establishing a new
+    /// session on `client`.
+    pub async fn login(&self, client: &Client, username: &str, password: &str) -> CoreResult<()> {
         client
             .matrix_auth()
             .login_username(username, password)
@@ -29,7 +27,10 @@ impl AuthProvider for PasswordAuth {
             .map(|_| ())
             .map_err(map_login_error)
     }
+}
 
+#[async_trait]
+impl AuthProvider for PasswordAuth {
     async fn restore(&self, client: &Client, store: &dyn SecretStore) -> CoreResult<bool> {
         let Some(json) = store.get(KEY_SESSION)? else {
             return Ok(false);

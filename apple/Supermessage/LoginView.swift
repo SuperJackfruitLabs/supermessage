@@ -3,15 +3,17 @@ import SwiftUI
 
 /// Sign-in.
 ///
-/// Password only. `m.login.password` is the only flow a person can use on
-/// `id.agentpod.dev`: it also advertises `m.login.application_service` and
-/// `m.login.token`, and both `/_matrix/client/v1/auth_metadata` and the MSC2965
-/// unstable path return 404, so there is no SSO or OIDC. Password login is the
-/// login path, not a stopgap. matrix-authentication-service is not coming: it
-/// is Synapse-family and the homeserver is tuwunel
-/// (`charter → decisions/2026-08-30-matrix-identity-without-mas.md`).
+/// Username and password, always. When the homeserver advertises OAuth 2.0
+/// sign-in (`Session.loginOptions`, asked whenever the address changes), a
+/// second button signs in through the homeserver's own page in an
+/// `ASWebAuthenticationSession`, which waits for the core's redirect scheme.
+/// Nothing here names what is behind that page.
 struct LoginView: View {
     let session: Session
+
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    /// Whether the homeserver in the field offers OAuth sign-in.
+    @State private var offersOAuth = false
 
     /// Remembered between attempts.
     ///
@@ -103,6 +105,28 @@ struct LoginView: View {
             .controlSize(.large)
             .tint(Theme.accent)
             .disabled(busy || username.isEmpty || password.isEmpty)
+
+            if offersOAuth {
+                Button {
+                    Task { await signInWithOAuth() }
+                } label: {
+                    Text("Sign in with your homeserver").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .tint(Theme.contentMuted)
+                .disabled(busy)
+            }
+        }
+        // Asked again whenever the address changes, after a pause, so typing
+        // a URL does not ask at every keystroke. Cancelled with the task.
+        .task(id: homeserver) {
+            offersOAuth = false
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            let options = await session.loginOptions(homeserver: homeserver)
+            guard !Task.isCancelled else { return }
+            offersOAuth = options.oauth
         }
         .padding(28)
         .frame(maxWidth: 420)
@@ -113,6 +137,19 @@ struct LoginView: View {
     /// The homeserver as a reader would say it — the host, without the scheme.
     private var host: String {
         URL(string: homeserver)?.host() ?? homeserver
+    }
+
+    private func signInWithOAuth() async {
+        busy = true
+        defer { busy = false }
+        // Shares the browser's cookies, so a sign-in the homeserver's page
+        // already remembers is reused.
+        await session.signInWithOAuth(homeserver: homeserver) { page, scheme in
+            try await webAuthenticationSession.authenticate(using: page, callbackURLScheme: scheme)
+        }
+        if session.phase == .signedIn {
+            UserDefaults.standard.set(true, forKey: FirstRun.demoPendingKey)
+        }
     }
 
     private func signIn() async {

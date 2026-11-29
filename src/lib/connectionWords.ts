@@ -17,5 +17,7 @@ export function connectionSubtitle(state: ConnectionState): string | null {
       return "Reconnecting…";
     case "live":
       return null;
+    case "signed_out":
+      return "Signed out";
   }
 }

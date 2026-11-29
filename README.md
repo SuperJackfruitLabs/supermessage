@@ -35,6 +35,7 @@ a promise that every platform has a current signed release.
 | Capability | Desktop (Linux/macOS/Windows) | iOS | Android |
 |---|---|---|---|
 | Password login, persistent session, room and timeline sync | Implemented | Implemented | Implemented |
+| OAuth 2.0 sign-in (MSC3861), offered when the homeserver advertises it | Implemented; the system browser and a loopback redirect. Covered by core tests against a mock server; a live sign-in is pending a homeserver that offers it | Implemented; `ASWebAuthenticationSession`, with the notification extension sharing the session under a cross-process refresh lock. Pending a device check | Implemented; a Custom Tab and a private-use redirect. Pending a device check |
 | Messages, replies, reactions, typing and read receipts | Implemented | Implemented | Implemented |
 | File/image sending and editing/deleting own messages | Sending, editing and deleting implemented; a staged image shows no preview on its chip (iOS and Android show one) | Implemented | Sending, editing and deleting implemented |
 | New conversations, room joining and accepting invitations | Implemented; new conversation lists the people you share rooms with (agents first) and opens the existing DM before creating one; invitations show who invited you | Implemented | Implemented |
@@ -125,7 +126,8 @@ distributor, such as ntfy. On Linux, voice recording needs GStreamer's
 `gst-plugins-good`. Build instructions for the native clients are in
 [AGENTS.md](AGENTS.md).
 
-Use an existing Matrix account on a homeserver that supports password login.
+Use an existing Matrix account on a homeserver that supports password login, or OAuth 2.0
+sign-in (MSC3861).
 Ordinary chat needs no AgentPod or SuperPipeline installation.
 
 ## Building

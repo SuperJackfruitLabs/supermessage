@@ -20,3 +20,19 @@ export function loginMessage(err: CoreError): string {
       return err.message;
   }
 }
+
+/**
+ * What a failed OAuth sign-in says. Not `loginMessage`: there is no password
+ * here to call incorrect, and `auth` means the person declined, cancelled or
+ * let the browser time out.
+ */
+export function oauthLoginMessage(err: CoreError): string {
+  switch (err.kind) {
+    case "auth":
+      return "Sign-in was not completed.";
+    case "network":
+      return err.message.trim() !== "" ? err.message : "Can't reach the homeserver.";
+    default:
+      return loginMessage(err);
+  }
+}

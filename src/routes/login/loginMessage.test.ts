@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loginMessage } from "./loginMessage";
+import { loginMessage, oauthLoginMessage } from "./loginMessage";
 
 describe("loginMessage", () => {
   it("networkShowsTheHomeserversWords", () => {
@@ -30,5 +30,19 @@ describe("loginMessage", () => {
 
   it("otherKindsShowTheCoresMessage", () => {
     expect(loginMessage({ kind: "protocol", message: "M_UNKNOWN" })).toBe("M_UNKNOWN");
+  });
+});
+
+describe("oauthLoginMessage", () => {
+  it("never calls a declined or cancelled sign-in a wrong password", () => {
+    expect(oauthLoginMessage({ kind: "auth", message: "access_denied" })).toBe(
+      "Sign-in was not completed.",
+    );
+  });
+
+  it("networkShowsTheHomeserversWords", () => {
+    expect(oauthLoginMessage({ kind: "network", message: "invalid_redirect_uri" })).toBe(
+      "invalid_redirect_uri",
+    );
   });
 });

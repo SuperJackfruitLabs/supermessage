@@ -220,6 +220,13 @@ class MainActivity : ComponentActivity() {
      * room; anything else does nothing. A room the roster does not list is AppRoot's to refuse.
      */
     private fun takeLink(intent: Intent?) {
+        // The redirect that ends an OAuth sign-in (`dev.supermessage:/oauth/callback`), back from
+        // the Custom Tab.
+        val link = intent?.data?.toString()
+        if (link != null && model.session.isOAuthCallback(link)) {
+            lifecycleScope.launch { model.session.finishOAuth(link) }
+            return
+        }
         val room = linkedRoom(intent) ?: return
         model.requests.request(room)
     }
@@ -233,6 +240,19 @@ class MainActivity : ComponentActivity() {
 internal fun linkedRoom(intent: Intent?): String? {
     if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     return intent.data?.toString()?.let(AppLink::roomId)
+}
+
+/**
+ * Opens [url] in a Custom Tab: the browser's own UI over this app, sharing the browser's cookies,
+ * so a sign-in the homeserver's page already remembers is reused. Spoken to directly (the
+ * Custom Tabs session extra on a plain VIEW intent) rather than through `androidx.browser`; a
+ * browser without Custom Tabs opens the page as an ordinary tab, which ends the same way.
+ */
+internal fun openCustomTab(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+        putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+    }
+    context.startActivity(intent)
 }
 
 /** Edge to edge, with bar icons for the scheme in force rather than the phone's. */
@@ -703,11 +723,32 @@ internal fun AppRoot(
         },
         signedOutContent = {
             SignedOutContent(firstRun = firstRun) {
+                // Asked again whenever the address changes, after a pause, so typing a URL does
+                // not ask at every keystroke.
+                var offersOAuth by remember { mutableStateOf(false) }
+                val context = LocalContext.current
+                LaunchedEffect(homeserverField.value) {
+                    offersOAuth = false
+                    delay(400)
+                    offersOAuth = session.loginOptions(homeserverField.value).oauth
+                }
                 LoginScreen(
                     homeserver = homeserverField.value,
                     onHomeserverChange = homeserverField::onChange,
                     failure = failure,
                     busy = busy,
+                    offersOAuth = offersOAuth,
+                    onOAuth = {
+                        scope.launch {
+                            busy = true
+                            try {
+                                // The redirect comes back to MainActivity.onNewIntent.
+                                session.beginOAuth(homeserverField.value)?.let { openCustomTab(context, it) }
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
                     onSignIn = { username, password ->
                         // busy lives here, not in Session: it guards this form against a double
                         // tap, it is not part of what Session itself tracks.

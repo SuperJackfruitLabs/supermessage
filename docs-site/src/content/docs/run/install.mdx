@@ -12,8 +12,9 @@ earns, sign in, and turn on notifications for when the app is closed.
 
 ## What you need
 
-- A Matrix account on a homeserver that offers **password login**. SuperMessage signs in with
-  `m.login.password` and nothing else: no SSO, no OIDC.
+- A Matrix account on a homeserver that offers **password login** or **OAuth 2.0 sign-in**
+  (MSC3861). Password sign-in is always on the form; the OAuth button appears only when the
+  homeserver advertises it.
 - A homeserver that supports **Simplified Sliding Sync** (MSC4186). The app syncs through the
   Matrix Rust SDK's sync service, which uses it.
 - Nothing else for ordinary chat. AgentPod and SuperPipeline are what put agents and gates in
@@ -79,6 +80,14 @@ starts filled in as `https://id.agentpod.dev`; change it to yours. On iPhone it 
 
 On iPhone and Android the app remembers the homeserver between attempts, so a mistyped password
 does not cost you the address.
+
+If the homeserver offers OAuth 2.0 sign-in, a second button, **Sign in with your homeserver**,
+appears under the form. It opens the homeserver's own sign-in page: in a sign-in sheet on iPhone,
+a browser tab on Android, and your default browser on the desktop, which comes back to the app
+by itself when you are done. The homeserver must allow SuperMessage's redirect addresses for its
+dynamic client registration: `dev.supermessage.ios` (iPhone), `dev.supermessage` (Android) and
+`127.0.0.1` (desktop). If the homeserver later ends that session and it cannot be refreshed, the
+app signs out and asks you to sign in again.
 
 If sign-in fails, SuperMessage tells three causes apart: a wrong password, a homeserver it could
 not reach, and a store on this device that would not open. Each points you at a different place

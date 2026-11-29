@@ -63,6 +63,21 @@ describe("makeSessionCommands", () => {
     expect(invokeMock).toHaveBeenCalledWith("restore_session");
   });
 
+  it("calls onArm before invoking oauth_login", async () => {
+    const order: string[] = [];
+    const onArm = () => order.push("arm");
+    invokeMock.mockImplementationOnce(async () => {
+      order.push("invoke");
+      return undefined;
+    });
+
+    const { oauthLogin } = makeSessionCommands(onArm);
+    await oauthLogin("https://example.org");
+
+    expect(order).toEqual(["arm", "invoke"]);
+    expect(invokeMock).toHaveBeenCalledWith("oauth_login", { homeserver: "https://example.org" });
+  });
+
   it("calls onArm synchronously, before the command promise even settles", () => {
     // Regression guard for the specific race `rooms.svelte.ts` relies on:
     // the core's streaming task can emit its first envelope before the

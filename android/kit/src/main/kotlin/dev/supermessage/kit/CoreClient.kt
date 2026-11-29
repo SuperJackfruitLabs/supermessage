@@ -26,6 +26,8 @@ import uniffi.supermessage_ffi.AttachmentSendOutcome
 import uniffi.supermessage_ffi.ConnectionState
 import uniffi.supermessage_ffi.CoreInterface
 import uniffi.supermessage_ffi.EventSink
+import uniffi.supermessage_ffi.LoginOptions
+import uniffi.supermessage_ffi.OAuthStart
 import uniffi.supermessage_ffi.RoomsSnapshot
 import uniffi.supermessage_ffi.StagedFile
 import uniffi.supermessage_ffi.TimelineSnapshot
@@ -130,6 +132,18 @@ class CoreClient(
 
     suspend fun login(homeserver: String, username: String, password: String, sink: EventSink) {
         run { it.login(homeserver, username, password, sink) }
+    }
+
+    suspend fun loginOptions(homeserver: String): LoginOptions = run { it.loginOptions(homeserver) }
+
+    suspend fun oauthLoginStart(homeserver: String): OAuthStart = run { it.oauthLoginStart(homeserver) }
+
+    suspend fun oauthLoginFinish(callbackUrl: String, sink: EventSink) {
+        run { it.oauthLoginFinish(callbackUrl, sink) }
+    }
+
+    suspend fun oauthLoginAbort() {
+        run { it.oauthLoginAbort() }
     }
 
     suspend fun restoreSession(sink: EventSink): Boolean = run { it.restoreSession(sink) }

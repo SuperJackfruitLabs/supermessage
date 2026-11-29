@@ -447,6 +447,11 @@ void uniffi_supermessage_ffi_fn_method_core_leave_room(void*_Nonnull ptr, RustBu
 void uniffi_supermessage_ffi_fn_method_core_login(void*_Nonnull ptr, RustBuffer homeserver, RustBuffer username, RustBuffer password, uint64_t sink, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_LOGIN_OPTIONS
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_LOGIN_OPTIONS
+RustBuffer uniffi_supermessage_ffi_fn_method_core_login_options(void*_Nonnull ptr, RustBuffer homeserver, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_LOGOUT
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_LOGOUT
 void uniffi_supermessage_ffi_fn_method_core_logout(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
@@ -480,6 +485,21 @@ RustBuffer uniffi_supermessage_ffi_fn_method_core_member_avatar(void*_Nonnull pt
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_NOTIFICATION_FOR
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_NOTIFICATION_FOR
 RustBuffer uniffi_supermessage_ffi_fn_method_core_notification_for(void*_Nonnull ptr, RustBuffer room_id, RustBuffer event_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_OAUTH_LOGIN_ABORT
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_OAUTH_LOGIN_ABORT
+void uniffi_supermessage_ffi_fn_method_core_oauth_login_abort(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_OAUTH_LOGIN_FINISH
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_OAUTH_LOGIN_FINISH
+void uniffi_supermessage_ffi_fn_method_core_oauth_login_finish(void*_Nonnull ptr, RustBuffer callback_url, uint64_t sink, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_OAUTH_LOGIN_START
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_OAUTH_LOGIN_START
+RustBuffer uniffi_supermessage_ffi_fn_method_core_oauth_login_start(void*_Nonnull ptr, RustBuffer homeserver, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_RECOVER_WITH_KEY
@@ -1980,6 +2000,12 @@ uint16_t uniffi_supermessage_ffi_checksum_method_core_login(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_LOGIN_OPTIONS
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_LOGIN_OPTIONS
+uint16_t uniffi_supermessage_ffi_checksum_method_core_login_options(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_LOGOUT
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_LOGOUT
 uint16_t uniffi_supermessage_ffi_checksum_method_core_logout(void
@@ -2019,6 +2045,24 @@ uint16_t uniffi_supermessage_ffi_checksum_method_core_member_avatar(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_NOTIFICATION_FOR
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_NOTIFICATION_FOR
 uint16_t uniffi_supermessage_ffi_checksum_method_core_notification_for(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_OAUTH_LOGIN_ABORT
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_OAUTH_LOGIN_ABORT
+uint16_t uniffi_supermessage_ffi_checksum_method_core_oauth_login_abort(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_OAUTH_LOGIN_FINISH
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_OAUTH_LOGIN_FINISH
+uint16_t uniffi_supermessage_ffi_checksum_method_core_oauth_login_finish(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_OAUTH_LOGIN_START
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_OAUTH_LOGIN_START
+uint16_t uniffi_supermessage_ffi_checksum_method_core_oauth_login_start(void
     
 );
 #endif
