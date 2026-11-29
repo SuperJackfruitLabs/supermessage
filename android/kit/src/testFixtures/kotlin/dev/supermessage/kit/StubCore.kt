@@ -52,7 +52,10 @@ open class StubCore : CoreInterface {
     override fun leaveRoom(roomId: kotlin.String): Unit = throw NotImplementedError()
     override fun login(homeserver: kotlin.String, username: kotlin.String, password: kotlin.String, sink: EventSink): Unit = throw NotImplementedError()
     override fun logout(): Unit = throw NotImplementedError()
-    override fun loginOptions(homeserver: kotlin.String): LoginOptions = throw NotImplementedError()
+    // The one exception to refusing: the sign-in screen asks on every appearance, so every test
+    // that reaches it would trip over a refusal. Password only is what a homeserver without OAuth
+    // answers, which is every homeserver these fakes stand in for.
+    override fun loginOptions(homeserver: kotlin.String): LoginOptions = LoginOptions(password = true, oauth = false)
     override fun oauthLoginStart(homeserver: kotlin.String): OAuthStart = throw NotImplementedError()
     override fun oauthLoginFinish(callbackUrl: kotlin.String, sink: EventSink): Unit = throw NotImplementedError()
     override fun oauthLoginAbort(): Unit = throw NotImplementedError()
