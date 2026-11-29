@@ -246,6 +246,58 @@ public final class Session {
         }
     }
 
+    /// How `homeserver` lets people sign in: password always, OAuth when it
+    /// advertises it. Password alone when the homeserver cannot be asked.
+    public func loginOptions(homeserver: String) async -> LoginOptions {
+        (try? await client.loginOptions(homeserver: homeserver))
+            ?? LoginOptions(password: true, oauth: false)
+    }
+
+    /// Signs in with OAuth 2.0 through the homeserver's own page.
+    ///
+    /// `authenticate` is the platform's web authentication session — the
+    /// view's `webAuthenticationSession`, since this layer imports no
+    /// SwiftUI: it opens the page and returns the URL the browser was sent
+    /// back to on `callbackScheme`. Cancelling it ends the attempt quietly.
+    public func signInWithOAuth(
+        homeserver: String,
+        authenticate: (_ page: URL, _ callbackScheme: String) async throws -> URL
+    ) async {
+        SessionHooks.willStart?(self)  // platform services attach (Notifications/)
+        failure = nil
+        do {
+            let start = try await client.oauthLoginStart(homeserver: homeserver)
+            guard let page = URL(string: start.url) else {
+                await client.oauthLoginAbort()
+                failure = "The homeserver sent something this app didn't understand."
+                return
+            }
+            let callback: URL
+            do {
+                callback = try await authenticate(page, start.callbackScheme)
+            } catch {
+                // Closed or cancelled: not a failure worth a message.
+                await client.oauthLoginAbort()
+                return
+            }
+            prepareForNewSession()
+            try await client.oauthLoginFinish(callbackUrl: callback.absoluteString, sink: pump)
+            phase = .signedIn
+            await bindSafety(adoptLegacy: false)
+            beginDraining()
+            await load()
+            setUpRecoveryIfNeeded()
+        } catch let error as FfiError {
+            if case .Auth = error {
+                failure = "Sign-in was not completed."
+            } else {
+                failure = ErrorPresenter.message(for: error)
+            }
+        } catch {
+            failure = "Couldn't sign in."
+        }
+    }
+
     /// Send what is in the composer: the text, the attachment, or both.
     ///
     /// The order and its failure rules are `Outbox`'s: the attachment first,
@@ -1019,6 +1071,15 @@ public final class Session {
         switch event {
         case let .connection(state):
             connection.apply(state)
+            // The homeserver ended an OAuth session and refreshing could not
+            // bring it back (`core::auth::oauth::spawn_expiry_watch`): sign
+            // out here too, and the sign-in screen asks for a fresh sign-in.
+            if state.state == "signed_out", phase == .signedIn {
+                Task { [weak self] in
+                    await self?.signOut()
+                    self?.failure = "Your session ended. Sign in again."
+                }
+            }
         case let .roomsDiff(envelope):
             rooms.handle(envelope)
         case let .timelineDiff(envelope):

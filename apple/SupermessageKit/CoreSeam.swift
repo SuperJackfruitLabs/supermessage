@@ -132,6 +132,33 @@ public protocol SessionAuthenticating: Sendable {
     func logout() async throws
 }
 
+/// OAuth 2.0 sign-in, offered beside password when the homeserver advertises
+/// it. `LoginView`.
+public protocol OAuthSigningIn: Sendable {
+    /// How `homeserver` lets people sign in.
+    func loginOptions(homeserver: String) async throws -> LoginOptions
+    /// Registers with `homeserver`; the page to open and the scheme it
+    /// redirects back on.
+    func oauthLoginStart(homeserver: String) async throws -> OAuthStart
+    /// Finishes with the URL the web authentication session came back with.
+    func oauthLoginFinish(callbackUrl: String, sink: any CoreEventSink) async throws
+    func oauthLoginAbort() async
+}
+
+/// A conformer without OAuth (a preview, a test double) offers password only.
+extension OAuthSigningIn {
+    public func loginOptions(homeserver: String) async throws -> LoginOptions {
+        LoginOptions(password: true, oauth: false)
+    }
+    public func oauthLoginStart(homeserver: String) async throws -> OAuthStart {
+        throw CancellationError()
+    }
+    public func oauthLoginFinish(callbackUrl: String, sink: any CoreEventSink) async throws {
+        throw CancellationError()
+    }
+    public func oauthLoginAbort() async {}
+}
+
 /// Everything that puts something in a room. `ComposerView`, `TimelineView`.
 public protocol MessageSending: Sendable {
     func sendMessage(roomId: String, body: String, mentions: [String]) async throws
@@ -312,7 +339,7 @@ extension AccountLinking {
 public typealias SessionClient = AvatarFetching & MediaFetching & AudioFetching & RoomsSnapshotting
     & SpaceSelecting & AttachmentStaging & TimelineSubscribing & SessionAuthenticating
     & MessageSending & RoomMembership & RoomAdministering & AccountDirectory
-    & NotificationAnswering & SafetyActions & TurnFetching & AccountLinking
+    & NotificationAnswering & SafetyActions & TurnFetching & AccountLinking & OAuthSigningIn
 
 // MARK: - The one real conformer
 

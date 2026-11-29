@@ -129,6 +129,22 @@ public actor CoreClient {
         try await run { try $0.login(homeserver: homeserver, username: username, password: password, sink: sink) }
     }
 
+    public func loginOptions(homeserver: String) async throws -> LoginOptions {
+        try await run { try $0.loginOptions(homeserver: homeserver) }
+    }
+
+    public func oauthLoginStart(homeserver: String) async throws -> OAuthStart {
+        try await run { try $0.oauthLoginStart(homeserver: homeserver) }
+    }
+
+    public func oauthLoginFinish(callbackUrl: String, sink: any CoreEventSink) async throws {
+        try await run { try $0.oauthLoginFinish(callbackUrl: callbackUrl, sink: sink) }
+    }
+
+    public func oauthLoginAbort() async {
+        await run { $0.oauthLoginAbort() }
+    }
+
     public func restoreSession(sink: any CoreEventSink) async throws -> Bool {
         try await run { try $0.restoreSession(sink: sink) }
     }
