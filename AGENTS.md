@@ -122,19 +122,33 @@ android/             — the native Android app (Gradle, over the Rust core via 
 
 ## Matrix protocol choices
 
-- **Auth:** `m.login.password` is the **only** flow available today, and is the
-  login path rather than a stopgap. `id.agentpod.dev` runs **tuwunel**, not
-  Synapse — swapped 2026-08-16 because Synapse is AGPLv3 and this suite requires
-  Apache/MIT. It advertises `m.login.application_service`, `m.login.token`
-  (`get_login_token: true`) and `m.login.password`; both
-  `/_matrix/client/v1/auth_metadata` and the MSC2965 unstable path return 404.
-  **matrix-authentication-service is not coming** — it is a Synapse-family
-  component and the premise that required it died with the homeserver swap
-  (`charter → decisions/2026-08-30-matrix-identity-without-mas.md`). So native
-  OIDC is not "blocked on a deployment"; it is not on the roadmap. The
-  `AuthProvider` trait stays, because how a human's Matrix login relates to the
-  suite's issuer is an open charter question — `m.login.token` is the candidate
-  and is unverified.
+- **Auth:** two providers behind `core::auth::AuthProvider`.
+  `m.login.password` (`auth/password.rs`) is offered on every homeserver.
+  OAuth 2.0 (MSC3861, `auth/oauth.rs`) is offered beside it only when the
+  homeserver advertises authorization server metadata with a registration
+  endpoint (MSC2965 `auth_metadata`; `Session::login_options`). The homeserver
+  is the authorization server; the client registers dynamically (MSC2966) as
+  a native public client with `client_uri` `https://supermessage.dev`, signs in
+  with the authorization code grant and PKCE, and never names an identity
+  provider or a suite host, so it works against any homeserver. Redirect URIs,
+  which the homeserver's dynamic registration must allow: iOS
+  `dev.supermessage.ios:/oauth/callback` (`ASWebAuthenticationSession`),
+  Android `dev.supermessage:/oauth/callback` (a Custom Tab, caught by
+  `MainActivity`'s intent filter), desktop `http://127.0.0.1:<port>/`, a
+  loopback port chosen per sign-in (`src-tauri/src/commands_oauth.rs`, the
+  system browser). The OAuth session and its client id are stored under
+  `oauth_session`, a password session under `matrix_session`; which key is
+  present decides the provider a restore goes through, so a password session
+  from an older build restores unchanged. An OAuth client is built with
+  `handle_refresh_tokens`, writes every refresh back to the secret store from
+  the SDK's session callbacks, and holds the SDK's cross-process refresh lock
+  under the process name (`main`, `nse`): on iOS the notification extension
+  restores the same session from the shared keychain, and a refresh token
+  replayed by the other process would remove the device. A refresh the server
+  refuses reaches the host as the connection state `signed_out`, and every
+  host then signs out and shows sign-in. Not yet: re-authenticating a
+  soft-logged-out device in place (the host signs out instead), QR login
+  (MSC4108), and account management links.
 - **Sync:** Simplified Sliding Sync (MSC4186) via the SDK's SyncService; `/sync` v3 fallback for older servers.
 - **E2EE:** SDK crypto (vodozemac): cross-signing, SSSS key backup, emoji/SAS device verification. Never hand-roll crypto.
 - **Media:** authenticated media endpoints (spec ≥1.11).

@@ -49,6 +49,7 @@ A recorded voice message is sent as Ogg/Opus, with its length and a waveform.
 
 ## The same everywhere
 
-These come from the core, so no platform differs: password sign-in, sliding sync, end-to-end
+These come from the core, so no platform differs: password sign-in, OAuth 2.0 sign-in where the
+homeserver offers it (only the browser it opens in is the platform's), sliding sync, end-to-end
 encryption with key backup and recovery, how every timeline row and suite card is drawn, the
 roster's order and states, and how a notification is worded.
