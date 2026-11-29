@@ -237,6 +237,34 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 }
 
+// The framework jar Robolectric runs SDK 35 on, resolved by Gradle and copied
+// to the one directory Robolectric's offline mode reads, under the file name
+// it looks for (`<artifact>-<version>.jar`, which is Gradle's own name for it).
+// Only SDK 35's jar is there, so a test asking for another SDK fails offline
+// too; add that SDK's jar to the configuration with it.
+val robolectricAndroidAll = configurations.resolvable("robolectricAndroidAll") {
+    isTransitive = false
+}
+dependencies { add("robolectricAndroidAll", libs.robolectric.android.all) }
+val robolectricJars = tasks.register<Sync>("robolectricJars") {
+    from(robolectricAndroidAll)
+    into(layout.buildDirectory.dir("robolectric-jars"))
+}
+
+// Hands the directory to Robolectric as a tracked input: a different jar
+// reruns the tests, and the path, which differs between checkouts, is not part
+// of the build-cache key (only the jar's name and content are).
+abstract class RobolectricOffline : CommandLineArgumentProvider {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val jarDir: DirectoryProperty
+
+    override fun asArguments() = listOf(
+        "-Drobolectric.offline=true",
+        "-Drobolectric.dependency.dir=${jarDir.get().asFile.absolutePath}",
+    )
+}
+
 // Points JNA at a *host* build of libsupermessage_ffi for :app's unit tests,
 // the same way :kit's build file does and for the same reason: the
 // Android-ABI .so's under core/src/main/jniLibs cannot be loaded by a desktop
@@ -297,6 +325,22 @@ tasks.withType<Test>().configureEach {
     systemProperty(
         "jna.library.path",
         layout.projectDirectory.dir("../../target/debug").asFile.absolutePath,
+    )
+
+    // Robolectric runs offline, on the framework jar Gradle fetched (above).
+    //
+    // Left to itself, Robolectric downloads that jar from Maven Central as the
+    // tests start, into a ~/.m2 that a fresh CI runner does not have. Seven of
+    // about forty-five CI runs to 2026-11-28 failed every test class at
+    // MavenArtifactFetcher with an IOException, and each passed on a rerun.
+    // Gradle retries a download on a transient network error, and keeps the
+    // jar in its dependency cache, which setup-gradle carries between CI runs.
+    // A Robolectric bump or an SDK without its jar fails here at once ("Path
+    // is not a file: …robolectric-jars/…"), never falling back to the network.
+    jvmArgumentProviders.add(
+        objects.newInstance<RobolectricOffline>().apply {
+            jarDir.fileProvider(robolectricJars.map { it.destinationDir })
+        },
     )
 }
 
