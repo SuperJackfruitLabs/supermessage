@@ -10,7 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import dev.supermessage.RoomHarness.lowerKeyboard
 import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -28,6 +30,10 @@ import uniffi.supermessage_ffi.FfiException
  */
 class SearchTest {
     @get:Rule val compose = createComposeRule()
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
 
     private fun hit(id: String, roomId: String = "!room:example.org", body: String, timestampMs: ULong) =
         SearchResultDto(eventId = id, roomId = roomId, sender = "@alice:example.org", body = body, timestampMs = timestampMs)

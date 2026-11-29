@@ -202,6 +202,10 @@ class AgentExperienceTest {
                 Box(Modifier.requiredWidth(411.dp).fillMaxHeight().testTag("test-shell")) { AppRoot(session = session, prefs = prefs) }
             }
         }
+        // On IO, waitForIdle does not wait for the restore and the first roster read, and the
+        // room's row exists only after both (PullToRefreshTest clicked a destination before
+        // its restore returned on CI).
+        if (io) compose.waitUntil(5_000) { session.phase.value == Session.Phase.SIGNED_IN && session.rooms.loaded.value }
         compose.waitForIdle()
         if (openName != null) {
             compose.onNodeWithText(openName).performScrollTo().performClick()

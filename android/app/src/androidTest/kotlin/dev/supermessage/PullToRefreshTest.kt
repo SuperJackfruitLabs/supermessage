@@ -81,6 +81,12 @@ class PullToRefreshTest {
         compose.setContent {
             Box(Modifier.requiredWidth(411.dp).fillMaxHeight().testTag("test-shell")) { AppRoot(session = session, prefs = prefs) }
         }
+        // waitForIdle does not wait for Dispatchers.IO. The destinations exist only once the
+        // restore there has returned and the phase is SIGNED_IN, and on CI a click on
+        // destination-needs-you ran 1.4 s after the activity resumed, before that ("Failed to
+        // perform OnClick action"). The first roster read is waited for too, so a pull's
+        // before-and-after read count is not moved by it.
+        compose.waitUntil(5_000) { session.phase.value == Session.Phase.SIGNED_IN && session.rooms.loaded.value }
         compose.waitForIdle()
     }
 

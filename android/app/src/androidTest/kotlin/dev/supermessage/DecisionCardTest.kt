@@ -28,8 +28,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.compose.ui.Modifier
+import dev.supermessage.RoomHarness.lowerKeyboard
 import dev.supermessage.previews.PreviewFixtures
 import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
 import org.junit.Assert.assertTrue
 import uniffi.supermessage_core.ItemView
 import uniffi.supermessage_core.RichBlock
@@ -71,6 +73,10 @@ import uniffi.supermessage_core.CustomEventView
  */
 class DecisionCardTest {
     @get:Rule val compose = createComposeRule()
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
 
     @Test
     fun everyVariantRendersSomethingDistinct() {

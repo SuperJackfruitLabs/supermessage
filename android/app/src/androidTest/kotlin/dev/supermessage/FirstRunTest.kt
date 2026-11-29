@@ -35,6 +35,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.core.DataStore
 import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
+import dev.supermessage.RoomHarness.lowerKeyboard
 import dev.supermessage.kit.CoreClient
 import dev.supermessage.kit.FirstRunDemo
 import dev.supermessage.kit.Session
@@ -48,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -65,6 +67,10 @@ import uniffi.supermessage_ffi.firstRunScript
  */
 class FirstRunTest {
     @get:Rule val compose = createComposeRule()
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
 
     private val script = firstRunScript()
 

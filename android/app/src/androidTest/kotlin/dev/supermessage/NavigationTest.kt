@@ -42,6 +42,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.supermessage.RoomHarness.lowerKeyboard
 import dev.supermessage.kit.CoreClient
 import dev.supermessage.kit.Session
 import dev.supermessage.kit.StubCore
@@ -52,6 +53,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -80,6 +82,10 @@ import uniffi.supermessage_ffi.peopleLabel
  */
 class NavigationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    /** Never hand the next test a keyboard that is still up ([RoomHarness.lowerKeyboard]). */
+    @After
+    fun keyboardDown() = compose.lowerKeyboard()
 
     // MARK: fixtures
 
@@ -528,7 +534,11 @@ class NavigationTest {
     @Test
     fun nothingIsSaidBeforeTheFirstReadLands() {
         val gate = CountDownLatch(1)
-        show(Core(emptyList(), gate = gate), dispatcher = Dispatchers.IO)
+        val session = show(Core(emptyList(), gate = gate), dispatcher = Dispatchers.IO)
+        // The restore is on IO too, and the bar exists only once it has returned (waitForIdle
+        // does not wait for IO; PullToRefreshTest clicked before it on CI). The roster read
+        // stays held at the gate.
+        compose.waitUntil(5_000) { session.phase.value == Session.Phase.SIGNED_IN }
         select("needs-you")
         assertTrue("caught up before the roster was read", !exists("caught-up"))
         select("agents")
