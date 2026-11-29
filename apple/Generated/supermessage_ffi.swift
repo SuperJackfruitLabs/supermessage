@@ -740,6 +740,12 @@ public protocol CoreProtocol : AnyObject {
     func login(homeserver: String, username: String, password: String, sink: EventSink) throws 
     
     /**
+     * How `homeserver` lets people sign in. Asks the network; touches no
+     * store.
+     */
+    func loginOptions(homeserver: String) throws  -> LoginOptions
+    
+    /**
      * Sign out and wipe the local stores.
      */
     func logout() throws 
@@ -794,6 +800,22 @@ public protocol CoreProtocol : AnyObject {
      * not be had; the host then keeps the push's own generic text.
      */
     func notificationFor(roomId: String, eventId: String) throws  -> NotificationDto
+    
+    /**
+     * The person closed the browser: forget the sign-in under way.
+     */
+    func oauthLoginAbort() 
+    
+    /**
+     * Finish the sign-in with the URL the browser was redirected to, then
+     * start syncing, as [`Core::login`] does.
+     */
+    func oauthLoginFinish(callbackUrl: String, sink: EventSink) throws 
+    
+    /**
+     * Register with `homeserver` and return the authorization page to open.
+     */
+    func oauthLoginStart(homeserver: String) throws  -> OAuthStart
     
     /**
      * Use a recovery key on this device, to read what other devices hold.
@@ -1605,6 +1627,18 @@ open func login(homeserver: String, username: String, password: String, sink: Ev
 }
     
     /**
+     * How `homeserver` lets people sign in. Asks the network; touches no
+     * store.
+     */
+open func loginOptions(homeserver: String)throws  -> LoginOptions {
+    return try  FfiConverterTypeLoginOptions.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_supermessage_ffi_fn_method_core_login_options(self.uniffiClonePointer(),
+        FfiConverterString.lower(homeserver),$0
+    )
+})
+}
+    
+    /**
      * Sign out and wipe the local stores.
      */
 open func logout()throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
@@ -1697,6 +1731,38 @@ open func notificationFor(roomId: String, eventId: String)throws  -> Notificatio
     uniffi_supermessage_ffi_fn_method_core_notification_for(self.uniffiClonePointer(),
         FfiConverterString.lower(roomId),
         FfiConverterString.lower(eventId),$0
+    )
+})
+}
+    
+    /**
+     * The person closed the browser: forget the sign-in under way.
+     */
+open func oauthLoginAbort() {try! rustCall() {
+    uniffi_supermessage_ffi_fn_method_core_oauth_login_abort(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
+    /**
+     * Finish the sign-in with the URL the browser was redirected to, then
+     * start syncing, as [`Core::login`] does.
+     */
+open func oauthLoginFinish(callbackUrl: String, sink: EventSink)throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_supermessage_ffi_fn_method_core_oauth_login_finish(self.uniffiClonePointer(),
+        FfiConverterString.lower(callbackUrl),
+        FfiConverterCallbackInterfaceEventSink.lower(sink),$0
+    )
+}
+}
+    
+    /**
+     * Register with `homeserver` and return the authorization page to open.
+     */
+open func oauthLoginStart(homeserver: String)throws  -> OAuthStart {
+    return try  FfiConverterTypeOAuthStart.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_supermessage_ffi_fn_method_core_oauth_login_start(self.uniffiClonePointer(),
+        FfiConverterString.lower(homeserver),$0
     )
 })
 }
@@ -2676,6 +2742,158 @@ public func FfiConverterTypeCoreOptions_lift(_ buf: RustBuffer) throws -> CoreOp
 #endif
 public func FfiConverterTypeCoreOptions_lower(_ value: CoreOptions) -> RustBuffer {
     return FfiConverterTypeCoreOptions.lower(value)
+}
+
+
+/**
+ * How a homeserver lets people sign in, as the sign-in screen offers it.
+ */
+public struct LoginOptions {
+    /**
+     * Always true: password sign-in is offered on every homeserver.
+     */
+    public var password: Bool
+    /**
+     * The homeserver advertises OAuth 2.0 sign-in this app can use.
+     */
+    public var oauth: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Always true: password sign-in is offered on every homeserver.
+         */password: Bool, 
+        /**
+         * The homeserver advertises OAuth 2.0 sign-in this app can use.
+         */oauth: Bool) {
+        self.password = password
+        self.oauth = oauth
+    }
+}
+
+
+
+extension LoginOptions: Equatable, Hashable {
+    public static func ==(lhs: LoginOptions, rhs: LoginOptions) -> Bool {
+        if lhs.password != rhs.password {
+            return false
+        }
+        if lhs.oauth != rhs.oauth {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(password)
+        hasher.combine(oauth)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLoginOptions: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LoginOptions {
+        return
+            try LoginOptions(
+                password: FfiConverterBool.read(from: &buf), 
+                oauth: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LoginOptions, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.password, into: &buf)
+        FfiConverterBool.write(value.oauth, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLoginOptions_lift(_ buf: RustBuffer) throws -> LoginOptions {
+    return try FfiConverterTypeLoginOptions.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLoginOptions_lower(_ value: LoginOptions) -> RustBuffer {
+    return FfiConverterTypeLoginOptions.lower(value)
+}
+
+
+/**
+ * The first half of an OAuth sign-in: the page to open, and the scheme of
+ * the redirect that ends it, for the platform's web authentication session
+ * to wait for.
+ */
+public struct OAuthStart {
+    public var url: String
+    public var callbackScheme: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(url: String, callbackScheme: String) {
+        self.url = url
+        self.callbackScheme = callbackScheme
+    }
+}
+
+
+
+extension OAuthStart: Equatable, Hashable {
+    public static func ==(lhs: OAuthStart, rhs: OAuthStart) -> Bool {
+        if lhs.url != rhs.url {
+            return false
+        }
+        if lhs.callbackScheme != rhs.callbackScheme {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(url)
+        hasher.combine(callbackScheme)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOAuthStart: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OAuthStart {
+        return
+            try OAuthStart(
+                url: FfiConverterString.read(from: &buf), 
+                callbackScheme: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OAuthStart, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterString.write(value.callbackScheme, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOAuthStart_lift(_ buf: RustBuffer) throws -> OAuthStart {
+    return try FfiConverterTypeOAuthStart.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOAuthStart_lower(_ value: OAuthStart) -> RustBuffer {
+    return FfiConverterTypeOAuthStart.lower(value)
 }
 
 
@@ -6618,6 +6836,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_supermessage_ffi_checksum_method_core_login() != 19818) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_supermessage_ffi_checksum_method_core_login_options() != 9550) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_supermessage_ffi_checksum_method_core_logout() != 3026) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6637,6 +6858,15 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_notification_for() != 31590) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_method_core_oauth_login_abort() != 19825) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_method_core_oauth_login_finish() != 49098) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_method_core_oauth_login_start() != 17044) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_recover_with_key() != 27628) {

@@ -1,21 +1,20 @@
-//! The seam between "a user is logged in" and how they proved it.
+//! The seam between "a user is signed in" and how they proved it.
 //!
-//! `AuthProvider` exists so a second implementation is additive rather than a
-//! rewrite of session restore, token refresh, and the login UI. Only
-//! [`password::PasswordAuth`] exists today.
+//! Two providers sit behind it:
 //!
-//! **It is not waiting on matrix-authentication-service.** This docstring used
-//! to say a second provider arrived "once `id.agentpod.dev` deploys
-//! matrix-authentication-service". MAS is a Synapse-family component and the
-//! homeserver is tuwunel — swapped 2026-08-16, because Synapse is AGPLv3 and
-//! this suite requires Apache/MIT. MAS is not coming
-//! (`charter → decisions/2026-08-30-matrix-identity-without-mas.md`).
+//! - [`password::PasswordAuth`]: `m.login.password`. Offered on every
+//!   homeserver, and how every session stored before OAuth existed was made.
+//! - [`oauth::OAuthAuth`]: OAuth 2.0 (MSC3861), with the homeserver as the
+//!   authorization server. Offered only when the homeserver advertises it
+//!   ([`oauth::login_options`]).
 //!
-//! What the seam is actually for is still open: the server advertises
-//! `m.login.token` with `get_login_token: true`, so the suite's own issuer may
-//! be able to mint a Matrix login and close the last identity silo. Unverified,
-//! and a probe in the spike that gates the Organization plane. Until then
-//! password login is the login path, not debt.
+//! Signing in differs too much between the two to share a method — a
+//! password is one call, OAuth is a browser round trip the host drives — so
+//! each provider has its own. What they share is what happens after: a
+//! session is persisted, restored on the next launch and signed out, and the
+//! session layer does not need to know which one made it. A stored session's
+//! key says which provider restores it, so a password session from an older
+//! build restores exactly as before.
 
 use async_trait::async_trait;
 use matrix_sdk::Client;
@@ -23,16 +22,13 @@ use matrix_sdk::Client;
 use super::error::CoreResult;
 use super::secrets::SecretStore;
 
+pub mod oauth;
 pub mod password;
 
 /// How a user proves who they are to a homeserver, and how that proof is
 /// kept around between app launches.
 #[async_trait]
 pub trait AuthProvider: Send + Sync {
-    /// Logs in fresh with credentials, establishing a new session on
-    /// `client`.
-    async fn login(&self, client: &Client, username: &str, password: &str) -> CoreResult<()>;
-
     /// Restores a previously persisted session onto `client`.
     ///
     /// Returns `Ok(false)` when nothing was stored — the normal first-run

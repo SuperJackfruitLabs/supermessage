@@ -85,6 +85,24 @@ impl ConnectionPayload {
             message: None,
         }
     }
+
+    /// The homeserver ended this session and refreshing could not bring it
+    /// back. The host asks the person to sign in again. `message` says
+    /// whether the server called it a soft logout (`soft_logout`: the device
+    /// and its keys may sign back in) or not (`logged_out`).
+    pub fn signed_out(soft_logout: bool) -> Self {
+        Self {
+            state: "signed_out",
+            message: Some(
+                if soft_logout {
+                    "soft_logout"
+                } else {
+                    "logged_out"
+                }
+                .to_owned(),
+            ),
+        }
+    }
 }
 
 /// A running [`SyncService`] plus the background task mirroring its state

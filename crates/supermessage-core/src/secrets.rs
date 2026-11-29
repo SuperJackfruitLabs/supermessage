@@ -50,6 +50,11 @@ use keyring_core::{Entry as KeyEntry, Error as KeyError};
 /// is stored.
 pub const KEY_SESSION: &str = "matrix_session";
 
+/// Key under which an OAuth 2.0 session is stored: the registered client id
+/// with the user session (`core::auth::oauth`). A separate key from
+/// [`KEY_SESSION`], so which one is present says which provider restores it.
+pub const KEY_OAUTH_SESSION: &str = "oauth_session";
+
 /// Key under which the passphrase for the SDK's encrypted SQLite stores is
 /// stored. See this module's doc comment for what that encryption is.
 pub const KEY_STORE_PASSPHRASE: &str = "store_passphrase";
@@ -75,8 +80,9 @@ pub const KEY_PUSHER: &str = "push_pusher";
 pub const KEY_LIVE_ACTIVITY: &str = "live_activity_tokens";
 
 /// Every key this module stores, for a migration that moves them all.
-pub const ALL_KEYS: [&str; 5] = [
+pub const ALL_KEYS: [&str; 6] = [
     KEY_SESSION,
+    KEY_OAUTH_SESSION,
     KEY_STORE_PASSPHRASE,
     KEY_HOMESERVER_URL,
     KEY_PUSHER,

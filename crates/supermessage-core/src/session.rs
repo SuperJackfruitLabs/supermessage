@@ -32,6 +32,7 @@ use matrix_sdk::{
 use tokio::sync::{Mutex, RwLock};
 
 use super::attachments;
+use super::auth::oauth::{self, LoginOptions, OAuthAuth};
 use super::auth::password::PasswordAuth;
 use super::auth::AuthProvider;
 use super::dto::RoomRow;
@@ -45,8 +46,8 @@ use super::rooms::{self, RoomListHandle, SpaceSelection};
 use super::safety;
 use super::search::{self, SearchResultDto};
 use super::secrets::{
-    generate_passphrase, SecretStore, KEY_HOMESERVER_URL, KEY_LIVE_ACTIVITY, KEY_PUSHER,
-    KEY_STORE_PASSPHRASE,
+    generate_passphrase, SecretStore, KEY_HOMESERVER_URL, KEY_LIVE_ACTIVITY, KEY_OAUTH_SESSION,
+    KEY_PUSHER, KEY_SESSION, KEY_STORE_PASSPHRASE,
 };
 use super::send_recovery;
 use super::spaces::{self, SpaceSummary};
@@ -63,14 +64,32 @@ enum TokenVerb {
     Delete,
 }
 
+/// An OAuth sign-in waiting for the browser to come back.
+struct PendingOAuth {
+    client: Client,
+    homeserver: String,
+    state: matrix_sdk::authentication::oauth::CsrfToken,
+}
+
 /// Holds the active account's client, if any.
 ///
 /// Registered as Tauri managed state so commands can reach it.
 pub struct Session {
     data_dir: PathBuf,
-    store: Box<dyn SecretStore>,
-    auth: PasswordAuth,
+    // Shared, not owned outright: an OAuth client's session callbacks
+    // (`auth::oauth::prepare`) write every refreshed token back into it from
+    // inside the SDK.
+    store: Arc<dyn SecretStore>,
+    password: PasswordAuth,
+    oauth: OAuthAuth,
     client: RwLock<Option<Client>>,
+    // An OAuth sign-in between [`Session::oauth_start`] and
+    // [`Session::oauth_finish_and_start`]: the client that registered and
+    // holds the PKCE verifier, waiting for the browser to come back.
+    pending_oauth: Mutex<Option<PendingOAuth>>,
+    // Watches an OAuth session for the homeserver ending it
+    // (`auth::oauth::spawn_expiry_watch`). Written like `ignore_watch`.
+    session_watch: RwLock<Option<tokio::task::JoinHandle<()>>>,
     // Owns the running `SyncService` (see sync.rs's doc comment on
     // `SyncHandle` for why: a `SyncHandle` nobody stores stops sync the
     // moment it's dropped). `start_sync`/`stop_sync` are the only writers.
@@ -145,9 +164,12 @@ impl Session {
     pub fn for_process(data_dir: PathBuf, store: Box<dyn SecretStore>, process: &str) -> Self {
         Self {
             data_dir,
-            store,
-            auth: PasswordAuth,
+            store: Arc::from(store),
+            password: PasswordAuth,
+            oauth: OAuthAuth,
             client: RwLock::new(None),
+            pending_oauth: Mutex::new(None),
+            session_watch: RwLock::new(None),
             sync: RwLock::new(None),
             rooms: RwLock::new(None),
             focused: Arc::new(FocusedTimeline::default()),
@@ -205,10 +227,13 @@ impl Session {
         self.focused.clear_hidden_events();
         // And no turn from the last one.
         self.turns.clear();
-        let client = self.build_client(homeserver).await?;
-        self.auth.login(&client, username, password).await?;
+        let client = self.build_client(homeserver, false).await?;
+        self.password.login(&client, username, password).await?;
         self.enable_crypto_lock(&client).await;
-        self.auth.persist(&client, self.store.as_ref()).await?;
+        self.password.persist(&client, self.store.as_ref()).await?;
+        // An OAuth session left from an earlier sign-in would otherwise win
+        // the next restore (see `restore`).
+        self.store.delete(KEY_OAUTH_SESSION)?;
         // The persisted session carries only auth tokens and device
         // identity, never the homeserver — a later `restore` needs this to
         // rebuild an identical client without asking the user again.
@@ -232,9 +257,19 @@ impl Session {
             return Ok(false);
         };
 
-        let client = self.build_client(&homeserver).await?;
+        // Which provider made the stored session decides how it comes back.
+        // A password session stored before OAuth existed has no OAuth key,
+        // so it restores exactly as it always did.
+        let is_oauth = oauth::has_stored_session(self.store.as_ref())?;
+        let client = self.build_client(&homeserver, is_oauth).await?;
 
-        if !self.auth.restore(&client, self.store.as_ref()).await? {
+        let restored = if is_oauth {
+            oauth::prepare(&client, Arc::clone(&self.store), &self.process).await?;
+            self.oauth.restore(&client, self.store.as_ref()).await?
+        } else {
+            self.password.restore(&client, self.store.as_ref()).await?
+        };
+        if !restored {
             return Ok(false);
         }
         self.enable_crypto_lock(&client).await;
@@ -308,7 +343,9 @@ impl Session {
         // Every room's turn belongs to the account signing out; the book is
         // session-owned, so it survives the client and must be cleared here.
         self.turns.clear();
+        self.pending_oauth.lock().await.take();
         self.focused.clear_and_join().await;
+        self.stop_session_watch().await;
         self.stop_ignore_watch().await;
         self.stop_turn_sweep().await;
         self.stop_send_watch().await;
@@ -327,8 +364,16 @@ impl Session {
             // The same for the Live Activity tokens: a hub still holding them
             // would go on pushing the fleet onto a signed-out Lock Screen.
             self.remove_live_activity_tokens(active).await;
-            self.auth.logout(active, self.store.as_ref()).await?;
+            if oauth::is_oauth(active) {
+                self.oauth.logout(active, self.store.as_ref()).await?;
+            } else {
+                self.password.logout(active, self.store.as_ref()).await?;
+            }
         }
+        // Both, whichever provider signed in: a session nobody can restore
+        // any more is still a session on disk.
+        self.store.delete(KEY_SESSION)?;
+        self.store.delete(KEY_OAUTH_SESSION)?;
         self.store.delete(KEY_PUSHER)?;
         self.store.delete(KEY_LIVE_ACTIVITY)?;
         self.store.delete(KEY_HOMESERVER_URL)?;
@@ -358,6 +403,119 @@ impl Session {
         self.start_or_roll_back(sink).await
     }
 
+    // --- OAuth 2.0 sign-in ----------------------------------------------
+    //
+    // Two calls with the browser between them. `oauth_start` builds the
+    // client, registers it with the homeserver and returns the authorization
+    // URL; the host opens it in the platform's browser session and hands the
+    // URL the browser was redirected to to `oauth_finish_and_start`. Nothing
+    // here names an identity provider: the homeserver is the authorization
+    // server, and whatever it puts behind its page is its own.
+
+    /// How `homeserver` lets people sign in: password always, OAuth when it
+    /// advertises an authorization server this app can register with.
+    ///
+    /// Asked with a client of its own that has no store, so asking touches
+    /// nothing on disk.
+    pub async fn login_options(&self, homeserver: &str) -> CoreResult<LoginOptions> {
+        tls::install_ring_provider();
+        let client = Client::builder()
+            .homeserver_url(homeserver)
+            .build()
+            .await
+            .map_err(|e| CoreError::Network(e.to_string()))?;
+        Ok(oauth::login_options(&client).await)
+    }
+
+    /// Starts an OAuth sign-in to `homeserver`, returning the URL to open.
+    ///
+    /// `redirect_uri` is where the authorization server sends the browser
+    /// back: the platform's own (`auth::oauth::redirect_uri`) or a loopback
+    /// address on desktop. The client registers with it each time, so a
+    /// loopback port that changes between attempts is fine. An earlier
+    /// attempt that never finished is dropped.
+    pub async fn oauth_start(&self, homeserver: &str, redirect_uri: &str) -> CoreResult<String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        self.pending_oauth.lock().await.take();
+        let redirect =
+            url::Url::parse(redirect_uri).map_err(|e| CoreError::Protocol(e.to_string()))?;
+        let client = self.build_client(homeserver, true).await?;
+        oauth::prepare(&client, Arc::clone(&self.store), &self.process).await?;
+        let registration = oauth::client_metadata(&redirect)?;
+        let data = client
+            .oauth()
+            .login(redirect, None, Some(registration.into()), None)
+            .build()
+            .await
+            .map_err(|e| CoreError::Network(e.to_string()))?;
+        *self.pending_oauth.lock().await = Some(PendingOAuth {
+            client,
+            homeserver: homeserver.to_owned(),
+            state: data.state,
+        });
+        Ok(data.url.to_string())
+    }
+
+    /// Finishes the OAuth sign-in [`Self::oauth_start`] began, with the URL
+    /// the browser was redirected to, and persists the session with its
+    /// client id.
+    ///
+    /// Fails with [`CoreError::NotReady`] when no sign-in is under way, and
+    /// with [`CoreError::Auth`] when the server refused (the person declined,
+    /// or the code is stale); the attempt is over either way.
+    pub async fn oauth_finish(&self, callback_url: &str) -> CoreResult<()> {
+        let pending = self
+            .pending_oauth
+            .lock()
+            .await
+            .take()
+            .ok_or(CoreError::NotReady)?;
+        let url = url::Url::parse(callback_url).map_err(|e| CoreError::Protocol(e.to_string()))?;
+        if let Err(e) = pending
+            .client
+            .oauth()
+            .finish_login(matrix_sdk::utils::UrlOrQuery::Url(url))
+            .await
+        {
+            pending.client.oauth().abort_login(&pending.state).await;
+            return Err(oauth::map_finish_error(e));
+        }
+        let client = pending.client;
+        // As in `login`: a new sign-in starts with nothing from the last one.
+        self.focused.clear_sent();
+        self.focused.clear_hidden_events();
+        self.turns.clear();
+        self.enable_crypto_lock(&client).await;
+        self.oauth.persist(&client, self.store.as_ref()).await?;
+        // A password session left from an earlier sign-in is not this one.
+        self.store.delete(KEY_SESSION)?;
+        self.store.set(KEY_HOMESERVER_URL, &pending.homeserver)?;
+        *self.client.write().await = Some(client);
+        self.set_stores_closed(false);
+        Ok(())
+    }
+
+    /// [`Self::oauth_finish`], then starts this session's streams, as one
+    /// serialized transition — the OAuth counterpart of
+    /// [`Self::login_and_start`].
+    pub async fn oauth_finish_and_start(
+        &self,
+        callback_url: &str,
+        sink: Arc<dyn EventSink>,
+    ) -> CoreResult<()> {
+        let _lifecycle = self.lifecycle.lock().await;
+        self.oauth_finish(callback_url).await?;
+        self.start_or_roll_back(sink).await
+    }
+
+    /// Abandons an OAuth sign-in under way: the person closed the browser.
+    /// A no-op when there is none.
+    pub async fn oauth_abort(&self) {
+        if let Some(pending) = self.pending_oauth.lock().await.take() {
+            pending.client.oauth().abort_login(&pending.state).await;
+        }
+    }
+
     /// Starts the streams, and on failure leaves *nothing* installed rather
     /// than a client with no streams behind it.
     ///
@@ -370,6 +528,7 @@ impl Session {
     /// minting another device with a fresh login.
     async fn start_or_roll_back(&self, sink: Arc<dyn EventSink>) -> CoreResult<()> {
         if let Err(err) = self.start_streams(sink).await {
+            self.stop_session_watch().await;
             self.stop_ignore_watch().await;
             self.stop_turn_sweep().await;
             self.stop_send_watch().await;
@@ -906,6 +1065,15 @@ impl Session {
             // The block list, once now and on every change. Infallible for the
             // same reason as the live view: a session that cannot stream it
             // still works, and the host can ask `blocked_users` directly.
+            // An OAuth session can end on the server: a refresh token that is
+            // refused, a device signed out elsewhere. The host hears it as the
+            // connection's `signed_out` state and asks the person to sign in
+            // again. A password session is left as it always was.
+            self.stop_session_watch().await;
+            if oauth::is_oauth(&client) {
+                *self.session_watch.write().await =
+                    Some(oauth::spawn_expiry_watch(&client, Arc::clone(&sink)));
+            }
             self.stop_ignore_watch().await;
             *self.ignore_watch.write().await = Some(safety::spawn_ignore_watch(client, sink));
         }
@@ -916,6 +1084,14 @@ impl Session {
     /// `Client` it holds is released. A safe no-op when none is running.
     async fn stop_ignore_watch(&self) {
         if let Some(task) = self.ignore_watch.write().await.take() {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+
+    /// Stops the OAuth expiry watch. A safe no-op when none is running.
+    async fn stop_session_watch(&self) {
+        if let Some(task) = self.session_watch.write().await.take() {
             task.abort();
             let _ = task.await;
         }
@@ -2124,11 +2300,21 @@ impl Session {
     /// ciphertext. The passphrase is held in the OS keyring, so the security
     /// property (state, message history and crypto keys are encrypted at
     /// rest) is the one §2 of the design spec asked for.
-    async fn build_client(&self, homeserver: &str) -> CoreResult<Client> {
+    ///
+    /// `oauth` builds it to refresh its own tokens: an OAuth access token is
+    /// short-lived by design, and a request answered `M_UNKNOWN_TOKEN` is
+    /// refreshed and retried. A password client is built as it always was.
+    async fn build_client(&self, homeserver: &str, oauth: bool) -> CoreResult<Client> {
         // Before any TLS is constructed — see core::tls.
         tls::install_ring_provider();
         let passphrase = load_or_create_passphrase(self.store.as_ref())?;
-        Client::builder()
+        let builder = Client::builder();
+        let builder = if oauth {
+            builder.handle_refresh_tokens()
+        } else {
+            builder
+        };
+        builder
             .homeserver_url(homeserver)
             .sqlite_store(self.store_path(), Some(&passphrase))
             // Multi-process, under this process's own name — see
@@ -2317,6 +2503,295 @@ mod tests {
         );
         session.logout().await.unwrap();
         assert!(session.client().await.is_none());
+    }
+
+    // --- OAuth 2.0 ------------------------------------------------------
+
+    /// A secret store a test can read after handing it to a `Session`.
+    #[derive(Clone, Default)]
+    struct SharedStore(Arc<MemoryStore>);
+
+    impl SecretStore for SharedStore {
+        fn get(&self, key: &str) -> CoreResult<Option<String>> {
+            self.0.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> CoreResult<()> {
+            self.0.set(key, value)
+        }
+        fn delete(&self, key: &str) -> CoreResult<()> {
+            self.0.delete(key)
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingSink(std::sync::Mutex<Vec<crate::event::CoreEvent>>);
+
+    impl EventSink for RecordingSink {
+        fn emit(&self, event: crate::event::CoreEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    fn temp_data_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("sm-{name}-{}", rand::random::<u64>()))
+    }
+
+    /// A session whose store already holds an OAuth session with refreshable
+    /// tokens (`mock_prev_session_tokens_with_refresh`), as an earlier run
+    /// would have left it.
+    async fn session_with_stored_oauth(
+        server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
+        name: &str,
+    ) -> (Session, SharedStore) {
+        use matrix_sdk::test_utils::client::mock_prev_session_tokens_with_refresh;
+        use matrix_sdk::test_utils::client::oauth::mock_session;
+
+        let store = SharedStore::default();
+        let seed = server.client_builder().unlogged().build().await;
+        seed.oauth()
+            .restore_session(
+                mock_session(mock_prev_session_tokens_with_refresh()),
+                matrix_sdk::store::RoomLoadSettings::default(),
+            )
+            .await
+            .unwrap();
+        OAuthAuth.persist(&seed, &store).await.unwrap();
+        store.set(KEY_HOMESERVER_URL, &server.uri()).unwrap();
+        let session = Session::new(temp_data_dir(name), Box::new(store.clone()));
+        (session, store)
+    }
+
+    #[tokio::test]
+    async fn login_options_follow_what_the_homeserver_advertises() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        tls::install_ring_provider();
+        let with = MatrixMockServer::new().await;
+        with.mock_versions().ok().mount().await;
+        with.oauth().mock_server_metadata().ok().mount().await;
+        let without = MatrixMockServer::new().await;
+        without.mock_versions().ok().mount().await;
+        let session = Session::new(temp_data_dir("options"), Box::new(MemoryStore::default()));
+
+        let both = session.login_options(&with.uri()).await.unwrap();
+        let password_only = session.login_options(&without.uri()).await.unwrap();
+
+        assert!(both.password && both.oauth);
+        assert!(password_only.password && !password_only.oauth);
+    }
+
+    #[tokio::test]
+    async fn an_oauth_sign_in_persists_the_session_with_its_client_id_and_restores_it() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        tls::install_ring_provider();
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server.oauth().mock_server_metadata().ok().mount().await;
+        server
+            .oauth()
+            .mock_registration()
+            .ok()
+            .expect(1)
+            .mount()
+            .await;
+        server.oauth().mock_token().ok().expect(1).mount().await;
+        server.mock_who_am_i().ok().mount().await;
+        let store = SharedStore::default();
+        // A password session from an earlier sign-in must not outlive this one.
+        store.set(KEY_SESSION, "{}").unwrap();
+        let session = Session::new(temp_data_dir("oauth-sign-in"), Box::new(store.clone()));
+        let redirect = "http://127.0.0.1:4567/";
+
+        let url = session.oauth_start(&server.uri(), redirect).await.unwrap();
+
+        // Authorization code with PKCE, back to the redirect it registered.
+        let url = url::Url::parse(&url).unwrap();
+        let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(query["response_type"], "code");
+        assert_eq!(query["client_id"], "test_client_id");
+        assert_eq!(query["redirect_uri"], redirect);
+        assert_eq!(query["code_challenge_method"], "S256");
+        assert!(!query["code_challenge"].is_empty());
+
+        session
+            .oauth_finish(&format!(
+                "{redirect}?code=the-code&state={}",
+                query["state"]
+            ))
+            .await
+            .unwrap();
+
+        let stored: serde_json::Value =
+            serde_json::from_str(&store.get(KEY_OAUTH_SESSION).unwrap().unwrap()).unwrap();
+        assert_eq!(stored["client_id"], "test_client_id");
+        assert_eq!(stored["user_id"], "@joe:example.org");
+        assert_eq!(stored["access_token"], "1234");
+        assert_eq!(stored["refresh_token"], "ZYXWV");
+        assert_eq!(store.get(KEY_HOMESERVER_URL).unwrap(), Some(server.uri()));
+        assert_eq!(store.get(KEY_SESSION).unwrap(), None);
+
+        // The next launch restores through OAuth, client id and all.
+        assert!(session.restore().await.unwrap());
+        let client = session.client().await.unwrap();
+        assert!(oauth::is_oauth(&client));
+        assert_eq!(
+            client.oauth().client_id().unwrap().as_str(),
+            "test_client_id"
+        );
+        assert_eq!(client.user_id().unwrap().as_str(), "@joe:example.org");
+
+        session.logout().await.unwrap();
+        assert_eq!(store.get(KEY_OAUTH_SESSION).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_refused_authorization_ends_the_attempt_with_an_auth_error() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        tls::install_ring_provider();
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server.oauth().mock_server_metadata().ok().mount().await;
+        server.oauth().mock_registration().ok().mount().await;
+        let store = SharedStore::default();
+        let session = Session::new(temp_data_dir("oauth-denied"), Box::new(store.clone()));
+        let redirect = "http://127.0.0.1:4567/";
+        let url = session.oauth_start(&server.uri(), redirect).await.unwrap();
+        let state = url::Url::parse(&url)
+            .unwrap()
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .unwrap()
+            .1
+            .into_owned();
+
+        let err = session
+            .oauth_finish(&format!("{redirect}?error=access_denied&state={state}"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.kind(), "auth");
+        assert!(session.client().await.is_none());
+        assert_eq!(store.get(KEY_OAUTH_SESSION).unwrap(), None);
+        // The attempt is over: finishing again has nothing to finish.
+        let again = session
+            .oauth_finish(&format!("{redirect}?code=c&state={state}"))
+            .await
+            .unwrap_err();
+        assert_eq!(again.kind(), "notReady");
+    }
+
+    #[tokio::test]
+    async fn an_expired_oauth_token_is_refreshed_and_the_new_tokens_are_stored() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        tls::install_ring_provider();
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server.oauth().mock_server_metadata().ok().mount().await;
+        // The stored access token is no longer accepted...
+        server
+            .mock_who_am_i()
+            .expect_access_token("prev-access-token")
+            .error_unknown_token(false)
+            .expect(1)
+            .mount()
+            .await;
+        // ...the refresh token is, once, and the request is retried with the
+        // new access token.
+        server.oauth().mock_token().ok().expect(1).mount().await;
+        server.mock_who_am_i().ok().expect(1).mount().await;
+        let (session, store) = session_with_stored_oauth(&server, "oauth-refresh").await;
+        assert!(session.restore().await.unwrap());
+
+        session.client().await.unwrap().whoami().await.unwrap();
+
+        let tokens = oauth::stored_tokens(&store).unwrap().unwrap();
+        assert_eq!(tokens.access_token, "1234");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("ZYXWV"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_refresh_tells_the_host_the_session_is_signed_out() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        tls::install_ring_provider();
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server.oauth().mock_server_metadata().ok().mount().await;
+        server
+            .mock_who_am_i()
+            .expect_access_token("prev-access-token")
+            .error_unknown_token(true)
+            .mount()
+            .await;
+        server
+            .oauth()
+            .mock_token()
+            .invalid_grant()
+            .expect(1)
+            .mount()
+            .await;
+        let (session, _store) = session_with_stored_oauth(&server, "oauth-401").await;
+        assert!(session.restore().await.unwrap());
+        let client = session.client().await.unwrap();
+        let sink = Arc::new(RecordingSink::default());
+        let watch = oauth::spawn_expiry_watch(&client, sink.clone());
+
+        assert!(client.whoami().await.is_err());
+        tokio::time::timeout(std::time::Duration::from_secs(5), watch)
+            .await
+            .expect("the watch must hear the refused refresh")
+            .unwrap();
+
+        let events = sink.0.lock().unwrap();
+        let [crate::event::CoreEvent::Connection(payload)] = events.as_slice() else {
+            panic!("expected one connection event, got {events:?}");
+        };
+        assert_eq!(payload.state, "signed_out");
+        assert_eq!(payload.message.as_deref(), Some("soft_logout"));
+    }
+
+    #[tokio::test]
+    async fn a_password_sign_in_replaces_a_stored_oauth_session() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        tls::install_ring_provider();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/versions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "versions": ["r0.6.0"],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/r0/login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "abc123",
+                "device_id": "GHTYAJCE",
+                "user_id": "@alice:localhost",
+            })))
+            .mount(&server)
+            .await;
+        let store = SharedStore::default();
+        store.set(KEY_OAUTH_SESSION, "{}").unwrap();
+        let session = Session::new(
+            temp_data_dir("password-over-oauth"),
+            Box::new(store.clone()),
+        );
+
+        session
+            .login(&server.uri(), "alice", "hunter2")
+            .await
+            .unwrap();
+
+        assert_eq!(store.get(KEY_OAUTH_SESSION).unwrap(), None);
+        assert!(store.get(KEY_SESSION).unwrap().is_some());
+        assert!(session.restore().await.unwrap());
+        assert!(!oauth::is_oauth(&session.client().await.unwrap()));
     }
 
     #[tokio::test]

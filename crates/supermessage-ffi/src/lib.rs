@@ -997,6 +997,75 @@ impl Core {
     }
 }
 
+/// How a homeserver lets people sign in, as the sign-in screen offers it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LoginOptions {
+    /// Always true: password sign-in is offered on every homeserver.
+    pub password: bool,
+    /// The homeserver advertises OAuth 2.0 sign-in this app can use.
+    pub oauth: bool,
+}
+
+/// The first half of an OAuth sign-in: the page to open, and the scheme of
+/// the redirect that ends it, for the platform's web authentication session
+/// to wait for.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OAuthStart {
+    pub url: String,
+    pub callback_scheme: String,
+}
+
+/// OAuth 2.0 sign-in (MSC3861), beside password sign-in.
+///
+/// The host opens [`OAuthStart::url`] in the platform's browser session
+/// (`ASWebAuthenticationSession`, a Custom Tab) and hands the URL it was
+/// redirected to to [`Core::oauth_login_finish`]. The redirect URI is the
+/// core's, per platform (`supermessage_core::auth::oauth::redirect_uri`).
+#[uniffi::export]
+impl Core {
+    /// How `homeserver` lets people sign in. Asks the network; touches no
+    /// store.
+    pub fn login_options(&self, homeserver: String) -> Result<LoginOptions, FfiError> {
+        let options = self.block(self.session.login_options(&homeserver))?;
+        Ok(LoginOptions {
+            password: options.password,
+            oauth: options.oauth,
+        })
+    }
+
+    /// Register with `homeserver` and return the authorization page to open.
+    pub fn oauth_login_start(&self, homeserver: String) -> Result<OAuthStart, FfiError> {
+        use supermessage_core::auth::oauth;
+        let redirect = oauth::redirect_uri().ok_or_else(|| {
+            FfiError::from(supermessage_core::error::CoreError::Protocol(
+                "this platform has no OAuth redirect".into(),
+            ))
+        })?;
+        let url = self.block(self.session.oauth_start(&homeserver, redirect))?;
+        Ok(OAuthStart {
+            url,
+            callback_scheme: oauth::callback_scheme(redirect).to_owned(),
+        })
+    }
+
+    /// Finish the sign-in with the URL the browser was redirected to, then
+    /// start syncing, as [`Core::login`] does.
+    pub fn oauth_login_finish(
+        &self,
+        callback_url: String,
+        sink: Box<dyn EventSink>,
+    ) -> Result<(), FfiError> {
+        let sink: Arc<dyn CoreSink> = Arc::new(events::HostSink(sink));
+        self.block(self.session.oauth_finish_and_start(&callback_url, sink))?;
+        Ok(())
+    }
+
+    /// The person closed the browser: forget the sign-in under way.
+    pub fn oauth_login_abort(&self) {
+        self.block(self.session.oauth_abort());
+    }
+}
+
 /// Answers from a notification, with no room open.
 ///
 /// A block of its own so the surface reads as one feature. Every write above

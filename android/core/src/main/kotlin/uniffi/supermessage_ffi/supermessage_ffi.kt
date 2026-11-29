@@ -1276,6 +1276,14 @@ internal open class UniffiVTableCallbackInterfaceHostSecretStore(
 
 
 
+
+
+
+
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1357,6 +1365,8 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_supermessage_ffi_fn_method_core_login(`ptr`: Pointer,`homeserver`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`sink`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    fun uniffi_supermessage_ffi_fn_method_core_login_options(`ptr`: Pointer,`homeserver`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_method_core_logout(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_supermessage_ffi_fn_method_core_mark_room_read(`ptr`: Pointer,`roomId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1371,6 +1381,12 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_method_core_notification_for(`ptr`: Pointer,`roomId`: RustBuffer.ByValue,`eventId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBufferNotificationDto.ByValue
+    fun uniffi_supermessage_ffi_fn_method_core_oauth_login_abort(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_supermessage_ffi_fn_method_core_oauth_login_finish(`ptr`: Pointer,`callbackUrl`: RustBuffer.ByValue,`sink`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_supermessage_ffi_fn_method_core_oauth_login_start(`ptr`: Pointer,`homeserver`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_method_core_recover_with_key(`ptr`: Pointer,`recoveryKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_supermessage_ffi_fn_method_core_recovery_state(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1929,6 +1945,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_login(
     ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_login_options(
+    ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_logout(
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_mark_room_read(
@@ -1942,6 +1960,12 @@ internal interface UniffiLib : Library {
     fun uniffi_supermessage_ffi_checksum_method_core_member_avatar(
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_notification_for(
+    ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_oauth_login_abort(
+    ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_oauth_login_finish(
+    ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_oauth_login_start(
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_recover_with_key(
     ): Short
@@ -2367,6 +2391,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_supermessage_ffi_checksum_method_core_login() != 19818.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_login_options() != 9550.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_logout() != 3026.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2386,6 +2413,15 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_notification_for() != 31590.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_login_abort() != 19825.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_login_finish() != 49098.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_login_start() != 17044.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_recover_with_key() != 27628.toShort()) {
@@ -3160,6 +3196,12 @@ public interface CoreInterface {
     fun `login`(`homeserver`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `sink`: EventSink)
     
     /**
+     * How `homeserver` lets people sign in. Asks the network; touches no
+     * store.
+     */
+    fun `loginOptions`(`homeserver`: kotlin.String): LoginOptions
+    
+    /**
      * Sign out and wipe the local stores.
      */
     fun `logout`()
@@ -3214,6 +3256,22 @@ public interface CoreInterface {
      * not be had; the host then keeps the push's own generic text.
      */
     fun `notificationFor`(`roomId`: kotlin.String, `eventId`: kotlin.String): NotificationDto
+    
+    /**
+     * The person closed the browser: forget the sign-in under way.
+     */
+    fun `oauthLoginAbort`()
+    
+    /**
+     * Finish the sign-in with the URL the browser was redirected to, then
+     * start syncing, as [`Core::login`] does.
+     */
+    fun `oauthLoginFinish`(`callbackUrl`: kotlin.String, `sink`: EventSink)
+    
+    /**
+     * Register with `homeserver` and return the authorization page to open.
+     */
+    fun `oauthLoginStart`(`homeserver`: kotlin.String): OAuthStart
     
     /**
      * Use a recovery key on this device, to read what other devices hold.
@@ -4134,6 +4192,23 @@ open class Core: Disposable, AutoCloseable, CoreInterface {
 
     
     /**
+     * How `homeserver` lets people sign in. Asks the network; touches no
+     * store.
+     */
+    @Throws(FfiException::class)override fun `loginOptions`(`homeserver`: kotlin.String): LoginOptions {
+            return FfiConverterTypeLoginOptions.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_login_options(
+        it, FfiConverterString.lower(`homeserver`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Sign out and wipe the local stores.
      */
     @Throws(FfiException::class)override fun `logout`()
@@ -4257,6 +4332,52 @@ open class Core: Disposable, AutoCloseable, CoreInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_notification_for(
         it, FfiConverterString.lower(`roomId`),FfiConverterString.lower(`eventId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The person closed the browser: forget the sign-in under way.
+     */override fun `oauthLoginAbort`()
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_oauth_login_abort(
+        it, _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Finish the sign-in with the URL the browser was redirected to, then
+     * start syncing, as [`Core::login`] does.
+     */
+    @Throws(FfiException::class)override fun `oauthLoginFinish`(`callbackUrl`: kotlin.String, `sink`: EventSink)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_oauth_login_finish(
+        it, FfiConverterString.lower(`callbackUrl`),FfiConverterTypeEventSink.lower(`sink`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Register with `homeserver` and return the authorization page to open.
+     */
+    @Throws(FfiException::class)override fun `oauthLoginStart`(`homeserver`: kotlin.String): OAuthStart {
+            return FfiConverterTypeOAuthStart.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_oauth_login_start(
+        it, FfiConverterString.lower(`homeserver`),_status)
 }
     }
     )
@@ -5327,6 +5448,84 @@ public object FfiConverterTypeCoreOptions: FfiConverterRustBuffer<CoreOptions> {
             FfiConverterOptionalString.write(value.`legacyDataDir`, buf)
             FfiConverterOptionalString.write(value.`keychainAccessGroup`, buf)
             FfiConverterOptionalString.write(value.`legacyKeychainAccessGroup`, buf)
+    }
+}
+
+
+
+/**
+ * How a homeserver lets people sign in, as the sign-in screen offers it.
+ */
+data class LoginOptions (
+    /**
+     * Always true: password sign-in is offered on every homeserver.
+     */
+    var `password`: kotlin.Boolean, 
+    /**
+     * The homeserver advertises OAuth 2.0 sign-in this app can use.
+     */
+    var `oauth`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeLoginOptions: FfiConverterRustBuffer<LoginOptions> {
+    override fun read(buf: ByteBuffer): LoginOptions {
+        return LoginOptions(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: LoginOptions) = (
+            FfiConverterBoolean.allocationSize(value.`password`) +
+            FfiConverterBoolean.allocationSize(value.`oauth`)
+    )
+
+    override fun write(value: LoginOptions, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`password`, buf)
+            FfiConverterBoolean.write(value.`oauth`, buf)
+    }
+}
+
+
+
+/**
+ * The first half of an OAuth sign-in: the page to open, and the scheme of
+ * the redirect that ends it, for the platform's web authentication session
+ * to wait for.
+ */
+data class OAuthStart (
+    var `url`: kotlin.String, 
+    var `callbackScheme`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOAuthStart: FfiConverterRustBuffer<OAuthStart> {
+    override fun read(buf: ByteBuffer): OAuthStart {
+        return OAuthStart(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OAuthStart) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`callbackScheme`)
+    )
+
+    override fun write(value: OAuthStart, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`callbackScheme`, buf)
     }
 }
 
