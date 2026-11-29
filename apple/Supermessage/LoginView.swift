@@ -3,10 +3,13 @@ import SwiftUI
 
 /// Sign-in.
 ///
-/// Password only, because `m.login.password` is the only flow
-/// `id.agentpod.dev` advertises — both `/_matrix/client/v1/auth_metadata` and
-/// the MSC2965 unstable path return 404. OIDC is the intended target and needs
-/// matrix-authentication-service deployed first.
+/// Password only. `m.login.password` is the only flow a person can use on
+/// `id.agentpod.dev`: it also advertises `m.login.application_service` and
+/// `m.login.token`, and both `/_matrix/client/v1/auth_metadata` and the MSC2965
+/// unstable path return 404, so there is no SSO or OIDC. Password login is the
+/// login path, not a stopgap. matrix-authentication-service is not coming: it
+/// is Synapse-family and the homeserver is tuwunel
+/// (`charter → decisions/2026-08-30-matrix-identity-without-mas.md`).
 struct LoginView: View {
     let session: Session
 
