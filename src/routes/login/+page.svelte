@@ -1,7 +1,9 @@
 <script lang="ts">
   // First screen a user sees. `m.login.password` only — the target
-  // homeserver (id.agentpod.dev, Synapse) advertises no SSO/OIDC flow, so
-  // this is a plain homeserver/username/password form.
+  // homeserver (id.agentpod.dev, tuwunel) advertises no SSO/OIDC flow, so
+  // this is a plain homeserver/username/password form. That is the login
+  // path, not a stopgap: matrix-authentication-service is not coming
+  // (`charter → decisions/2026-08-30-matrix-identity-without-mas.md`).
   //
   // Goes through `roomsStore.login`, never `ipc.ts` directly: the core
   // restarts its room-list sequence counter on every login, and only
