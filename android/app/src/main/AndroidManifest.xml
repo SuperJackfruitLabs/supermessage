@@ -102,6 +102,17 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="supermessage" android:host="open" />
             </intent-filter>
+            <!--
+              dev.supermessage:/oauth/callback: where an OAuth sign-in's Custom Tab is sent back
+              (core::auth::oauth::ANDROID_REDIRECT_URI). A private-use scheme, the application id,
+              so the homeserver's dynamic registration must allow it. Reaches onNewIntent.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="dev.supermessage" />
+            </intent-filter>
         </activity>
 
         <!--

@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +40,9 @@ import androidx.compose.ui.unit.dp
  * composable needs — [homeserver], [failure], [busy] — arrives as a plain
  * value, and the one thing it does ([onSignIn]) is a callback. That is what
  * lets [LoginScreenTest] exercise it without a real `Session` or `Core`.
+ *
+ * [offersOAuth] adds a second button when the homeserver advertises OAuth 2.0 sign-in: [onOAuth]
+ * opens the homeserver's own page in a Custom Tab. Nothing here names what is behind that page.
  */
 @Composable
 fun LoginScreen(
@@ -47,6 +51,8 @@ fun LoginScreen(
     failure: String?,
     busy: Boolean,
     onSignIn: (username: String, password: String) -> Unit,
+    offersOAuth: Boolean = false,
+    onOAuth: () -> Unit = {},
 ) {
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -112,6 +118,16 @@ fun LoginScreen(
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
                 } else {
                     Text("Sign in")
+                }
+            }
+
+            if (offersOAuth) {
+                OutlinedButton(
+                    onClick = onOAuth,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().testTag("sign-in-oauth"),
+                ) {
+                    Text("Sign in with your homeserver")
                 }
             }
         }
