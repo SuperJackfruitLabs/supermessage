@@ -7,6 +7,12 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- Sign in with OAuth 2.0 (MSC3861), on iOS, Android and desktop, when your homeserver offers it:
+  the sign-in screen offers it beside password only when the homeserver advertises an
+  authorization server that lets clients register. The sign-in runs in the system browser (a
+  Custom Tab on Android), and the session refreshes its tokens on its own. If the homeserver
+  refuses a refresh, the app signs out and shows sign-in. Password sign-in and existing sessions
+  are unchanged.
 - On iOS, a widget or Live Activity button that answers a permission or a gate now asks you to
   unlock a locked iPhone first, as a notification's answer already did. The app also refuses to
   send such an answer while the phone is locked.
