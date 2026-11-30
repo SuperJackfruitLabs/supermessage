@@ -2006,6 +2006,21 @@ impl Session {
         Ok(crate::account_link::accounts_origin(&user, accounts_url))
     }
 
+    /// Whether this account's Accounts already has it linked
+    /// (`account_link::is_linked`). `false` when there is no Accounts to ask,
+    /// without asking the homeserver for anything, and on any failure.
+    pub async fn account_linked(&self, accounts_url: Option<&str>) -> CoreResult<bool> {
+        let client = self.require_client().await?;
+        let user = client
+            .user_id()
+            .map(|id| id.to_string())
+            .unwrap_or_default();
+        let Some(origin) = crate::account_link::accounts_origin(&user, accounts_url) else {
+            return Ok(false);
+        };
+        Ok(crate::account_link::is_linked(&client, &origin).await)
+    }
+
     /// Mints an OpenID token for this account and returns the Accounts page
     /// that takes it, the token in the fragment. The token goes nowhere else.
     pub async fn account_link_url(&self, accounts_url: Option<&str>) -> CoreResult<String> {

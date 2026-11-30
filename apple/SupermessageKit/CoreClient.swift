@@ -523,6 +523,10 @@ public actor CoreClient {
         try await run { try $0.accountLinkUrl(accountsUrl: accountsUrl) }
     }
 
+    public func accountLinked(accountsUrl: String?) async throws -> Bool {
+        try await run { try $0.accountLinked(accountsUrl: accountsUrl) }
+    }
+
     public func ignoredUsers() async throws -> [RoomMemberDto] {
         try await run { try $0.ignoredUsers() }
     }
