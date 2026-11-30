@@ -149,22 +149,6 @@ class TimelineRowTest {
         return results.firstOrNull()?.layoutInput?.style?.fontFamily
     }
 
-    /**
-     * Defect 2 (Task 5): `SupermessageTheme.typography.body` (serif, "what
-     * an agent wrote") and `.own` (sans, "what the operator wrote") were
-     * defined and unit-tested in `ThemeTest`, but nothing in the rendering
-     * path ever read them — every bubble rendered in whatever face
-     * `MaterialTheme.typography` defaulted to, identical for an agent's
-     * message and the reader's own. `ThemeTest.ownAndBodyAreDifferentFaces`
-     * passed the whole time it was broken, because it asserts the two
-     * tokens differ, not that any composable resolves to either of them.
-     *
-     * These two tests go through the real, unmodified [TimelineRow] →
-     * `MessageBlock` → `RichText` path, wrapped in the real
-     * [SupermessageTheme] (the way `MainActivity` wraps the whole app), and
-     * read the resolved face off the actual bubble text node —
-     * [resolvedFontFamily], not a copy of the theme's own assertion.
-     */
     /** A message in a thread says so under it, in the core's words; any row kind. */
     @Test
     fun aThreadNoteIsDrawnUnderItsMessage() {
@@ -192,6 +176,22 @@ class TimelineRowTest {
         compose.onNodeWithTag("thread-note").assertDoesNotExist()
     }
 
+    /**
+     * Defect 2 (Task 5): `SupermessageTheme.typography.body` (serif, "what
+     * an agent wrote") and `.own` (sans, "what the operator wrote") were
+     * defined and unit-tested in `ThemeTest`, but nothing in the rendering
+     * path ever read them — every bubble rendered in whatever face
+     * `MaterialTheme.typography` defaulted to, identical for an agent's
+     * message and the reader's own. `ThemeTest.ownAndBodyAreDifferentFaces`
+     * passed the whole time it was broken, because it asserts the two
+     * tokens differ, not that any composable resolves to either of them.
+     *
+     * These two tests go through the real, unmodified [TimelineRow] →
+     * `MessageBlock` → `RichText` path, wrapped in the real
+     * [SupermessageTheme] (the way `MainActivity` wraps the whole app), and
+     * read the resolved face off the actual bubble text node —
+     * [resolvedFontFamily], not a copy of the theme's own assertion.
+     */
     @Test
     fun anAgentsMessageRendersInTheConversationFace() {
         compose.setContent {

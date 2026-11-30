@@ -179,6 +179,8 @@
 //! misaimed `Remove` inside the SDK would still delete a real message.
 
 use crate::event::{CoreEvent, EventSink};
+use matrix_sdk::room::reply::{EnforceThread, Reply};
+use matrix_sdk::ruma::events::room::message::{AddMentions, ReplyWithinThread};
 
 use std::collections::HashSet;
 use std::pin::Pin;
@@ -1778,19 +1780,7 @@ fn project_event_item(
         .thread_summary()
         .map(|summary| summary.num_replies)
         .filter(|n| *n > 0);
-    // A thread-aware client also quotes the thread's previous message, marked
-    // as a fallback for clients that do not know threads. Drawn as a quote it
-    // named a message the sender never replied to.
-    let thread_fallback = thread_root.is_some()
-        && event
-            .original_json()
-            .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
-            .is_some_and(|json| is_thread_fallback(&json));
-    let reply_to = if thread_fallback {
-        None
-    } else {
-        reply_to_dto(event.content())
-    };
+    let reply_to = reply_to_dto(event.content());
     let edited = message.is_some_and(|m| m.is_edited());
     let reaction_entries = reaction_entries(event.content().reactions());
     let reactions = project_reactions(&reaction_entries, own_user.as_str());
@@ -1907,7 +1897,21 @@ pub fn project_item(item: &TimelineItem, own_user: &UserId) -> Option<TimelineRo
     Some(match item.kind() {
         TimelineItemKind::Event(event) => {
             let dto = project_event_item(item, event, own_user);
-            row_from_parts(dto, event.original_json(), own_user)
+            let mut row = row_from_parts(dto, event.original_json(), own_user);
+            // A thread-aware client also quotes the thread's previous message,
+            // marked as a fallback for clients that do not know threads. Drawn
+            // as a quote it named a message the sender never replied to, so
+            // the quote is not drawn; `reply_to` stays, for what reads it
+            // (a transcript finding its voice note).
+            if row.item.thread_root.is_some()
+                && event
+                    .original_json()
+                    .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
+                    .is_some_and(|json| is_thread_fallback(&json))
+            {
+                row.reply_quote = None;
+            }
+            row
         }
         TimelineItemKind::Virtual(virtual_item) => {
             TimelineRow::new(project_virtual_item(item, virtual_item))
@@ -2928,10 +2932,36 @@ impl FocusedTimeline {
             EventId::parse(in_reply_to).map_err(|e| CoreError::Protocol(e.to_string()))?;
         let timeline = self.active_timeline_for(room_id)?;
         let content = RoomMessageEventContentWithoutRelation::text_markdown(body);
-        timeline
-            .send_reply(content, event_id)
+        // A reply to a message inside a thread is a reply within that
+        // thread. `Timeline::send_reply` forwards the thread but marks the
+        // quote a fallback (`is_falling_back: true`), the form a client that
+        // does not know threads sends, and thread-aware clients — this one
+        // included — then draw no quote. So that case is built here.
+        let in_thread = timeline
+            .item_by_event_id(&event_id)
             .await
-            .map_err(|e| CoreError::Protocol(e.to_string()))?;
+            .is_some_and(|item| item.content().thread_root().is_some());
+        if in_thread {
+            let reply = Reply {
+                event_id,
+                enforce_thread: EnforceThread::Threaded(ReplyWithinThread::Yes),
+                add_mentions: AddMentions::Yes,
+            };
+            let content = timeline
+                .room()
+                .make_reply_event(content, reply)
+                .await
+                .map_err(|e| CoreError::Protocol(e.to_string()))?;
+            timeline
+                .send(content.into())
+                .await
+                .map_err(|e| CoreError::Protocol(e.to_string()))?;
+        } else {
+            timeline
+                .send_reply(content, event_id)
+                .await
+                .map_err(|e| CoreError::Protocol(e.to_string()))?;
+        }
         self.note_sent(room_id);
         Ok(())
     }
@@ -8063,12 +8093,16 @@ mod thread_tests {
 
     /// Mutation seen failing: keeping the fallback quote.
     #[tokio::test]
-    async fn a_reply_in_a_thread_says_so_and_drops_the_fallback_quote() {
+    async fn a_reply_in_a_thread_says_so_and_draws_no_fallback_quote() {
         let rows = rows(history()).await;
         let reply = by_event(&rows, "$r1");
         assert_eq!(reply.item.thread_root.as_deref(), Some("$root"));
-        assert!(reply.item.reply_to.is_none(), "the fallback is not a quote");
-        assert!(reply.reply_quote.is_none());
+        assert!(reply.reply_quote.is_none(), "the fallback is not a quote");
+        assert_eq!(
+            reply.item.reply_to.as_ref().map(|r| r.event_id.as_str()),
+            Some("$root"),
+            "the relation itself is kept for what reads it"
+        );
         assert_eq!(reply.thread_note.as_deref(), Some("In a thread"));
     }
 
@@ -8081,6 +8115,7 @@ mod thread_tests {
             reply.item.reply_to.as_ref().map(|r| r.event_id.as_str()),
             Some("$r1")
         );
+        assert!(reply.reply_quote.is_some(), "a meant quote is drawn");
     }
 
     #[tokio::test]
@@ -8090,6 +8125,97 @@ mod thread_tests {
         assert_eq!(plain.item.thread_root, None);
         assert_eq!(plain.item.thread_replies, None);
         assert_eq!(plain.thread_note, None);
+    }
+
+    /// The JSON body of every message this client sent to the mock server,
+    /// waiting a little for the send queue.
+    async fn sent_bodies(server: &MatrixMockServer, at_least: usize) -> Vec<serde_json::Value> {
+        for _ in 0..100 {
+            let bodies: Vec<serde_json::Value> = server
+                .server()
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|r| {
+                    r.method.as_str() == "PUT" && r.url.path().contains("/send/m.room.message/")
+                })
+                .filter_map(|r| serde_json::from_slice(&r.body).ok())
+                .collect();
+            if bodies.len() >= at_least {
+                return bodies;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("nothing was sent");
+    }
+
+    /// Replying to a message inside a thread is a reply within that thread:
+    /// a real quote (`is_falling_back: false`), which every thread-aware
+    /// client draws. The SDK's default marks it a fallback, which this client
+    /// (and Element) would then not draw as a quote at all.
+    ///
+    /// Mutation seen failing: sending through `Timeline::send_reply`.
+    #[tokio::test]
+    async fn a_reply_to_a_message_in_a_thread_is_a_reply_within_it() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        server
+            .mock_room_messages()
+            .ok(Default::default())
+            .mount()
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .ok(matrix_sdk::ruma::event_id!("$sent:example.org"))
+            .mount()
+            .await;
+        let room_id = room_id!("!r:example.org");
+        server
+            .sync_room(&client, {
+                let mut joined = JoinedRoomBuilder::new(room_id);
+                for e in history() {
+                    joined = joined.add_timeline_event(
+                        serde_json::from_value::<matrix_sdk::ruma::serde::Raw<_>>(e).unwrap(),
+                    );
+                }
+                joined
+            })
+            .await;
+        struct Quiet;
+        impl crate::event::EventSink for Quiet {
+            fn emit(&self, _: crate::event::CoreEvent) {}
+        }
+        let focused = FocusedTimeline::default();
+        focused
+            .subscribe(&client, room_id.as_str(), std::sync::Arc::new(Quiet))
+            .await
+            .unwrap();
+
+        focused
+            .send_reply(room_id.as_str(), "Agreed", "$r1")
+            .await
+            .unwrap();
+        let sent = sent_bodies(&server, 1).await;
+        let relates = &sent[0]["m.relates_to"];
+        assert_eq!(relates["rel_type"], "m.thread", "{sent:?}");
+        assert_eq!(relates["event_id"], "$root");
+        // Absent is the spec's `false`; ruma leaves it out.
+        assert_ne!(relates["is_falling_back"], true, "{relates}");
+        assert_eq!(relates["m.in_reply_to"]["event_id"], "$r1");
+
+        // A reply to a message in the main timeline starts no thread.
+        focused
+            .send_reply(room_id.as_str(), "Hi", "$plain")
+            .await
+            .unwrap();
+        let sent = sent_bodies(&server, 2).await;
+        let relates = &sent[1]["m.relates_to"];
+        assert!(relates.get("rel_type").is_none(), "{relates}");
+        assert_eq!(relates["m.in_reply_to"]["event_id"], "$plain");
+        focused.clear_and_join().await;
     }
 
     #[test]

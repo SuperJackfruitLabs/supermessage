@@ -7,12 +7,16 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
-- Threads show in the main timeline, on iOS, Android and desktop. A reply sent in a thread from
-  another client says "In a thread" under it, and the message that started a thread says how many
-  replies it has ("2 replies in a thread"). Until now a thread reply looked like an ordinary
-  message quoting whatever came before it in the thread. Opening a thread on its own is not here
-  yet. A thread's reply count is the homeserver's when the message arrived, and may not move
-  until the room is opened again.
+- Threads show in the main timeline, on iOS, Android and desktop. A reply sent in a thread says
+  "In a thread" under it, and the message that started a thread says how many replies it has
+  ("2 replies in a thread"). Until now a thread reply from another client looked like an ordinary
+  message quoting whatever came before it in the thread; that quote, which the other client adds
+  only for apps that do not know threads, is no longer drawn. Opening a thread on its own is not
+  here yet. The count is the homeserver's when the message arrives, then counts the replies this
+  device has, so after time offline it can read lower than the real number.
+- Replying to a message that is in a thread now sends a reply within that thread that other apps
+  show as a reply, quote included. Before, the quote was marked as one only apps without threads
+  should show.
 
 ## v0.1.9 — 2026-11-30
 

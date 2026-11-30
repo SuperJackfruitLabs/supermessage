@@ -1455,15 +1455,6 @@
       </div>
     </div>
     <ReactionsRow item={item} interactive={row.canReplyOrReact} alignEnd={item.isOwn} overlap={item.isOwn} onToggle={handleToggleReaction} />
-    {#if row.threadNote}
-      <!--
-        Threads are drawn in the main timeline for now: a reply in one says so,
-        and a thread's root says how many replies it has (core::item_view::thread_note).
-      -->
-      <p class="mt-1 font-sans text-meta text-content-faint {item.isOwn ? 'text-right' : ''}" data-testid="thread-note">
-        {row.threadNote}
-      </p>
-    {/if}
     {#if item.isOwn}
       {@const meta = ownMeta(row, ends)}
       {@const readers = readersFor(item, faces)}
@@ -2129,6 +2120,20 @@
                 -->
                 <LogLine text={view.text} />
               <!-- view.render === "none": deliberately silent, see `core::item_view`. -->
+            {/if}
+            {#if row.threadNote && view.render !== "none"}
+              <!--
+                Threads are drawn in the main timeline for now: a reply in one
+                says so, and a thread's root says how many replies it has
+                (core::item_view::thread_note). Under any row, as on iOS and
+                Android: a card or a placeholder can be in a thread too.
+              -->
+              <p
+                class="-mt-1 mb-1 font-sans text-meta text-content-muted {item.isOwn ? 'text-right' : ''}"
+                data-testid="thread-note"
+              >
+                {row.threadNote}
+              </p>
             {/if}
           {/if}
         </div>

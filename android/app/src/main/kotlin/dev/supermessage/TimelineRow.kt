@@ -318,7 +318,7 @@ fun TimelineRow(
             Text(
                 note,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
+                color = SupermessageTheme.colors.contentMuted,
                 textAlign = if (row.item.isOwn) TextAlign.End else TextAlign.Start,
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp).testTag("thread-note"),
             )
