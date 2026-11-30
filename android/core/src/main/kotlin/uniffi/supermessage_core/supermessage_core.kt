@@ -5460,9 +5460,12 @@ data class TimelineItemDto (
      */
     var `threadRoot`: kotlin.String? = null, 
     /**
-     * How many replies the thread this message roots has, as the homeserver
-     * counted them when it sent the root. `None` for a message that roots no
-     * thread, and for one whose replies have all been redacted.
+     * How many replies the thread this message roots has. The homeserver's
+     * count when the root arrives; after that the SDK's event cache
+     * replaces it with the replies this device holds, as they sync and as
+     * they are redacted, so after a gap in sync it can read lower than the
+     * homeserver's. `None` for a message that roots no thread, and for one
+     * whose replies have all been redacted.
      */
     var `threadReplies`: kotlin.UInt? = null
 ) {
