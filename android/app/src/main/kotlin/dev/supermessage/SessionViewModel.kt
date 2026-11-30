@@ -96,6 +96,9 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         // consults this coordinator about the room on screen and what was posted.
         notifications.setRemotePush(AppCore.registrar(app).remotePush)
         AppCore.coordinator = notifications
+        // Received files are decrypted copies: the next account on this
+        // device must not be able to open the last one's (ReceivedFiles.kt).
+        session.onSignedOut { receivedFilesFolder(app).deleteRecursively() }
     }
 
     private var feed: NotificationFeed? = null

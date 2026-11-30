@@ -7,6 +7,17 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- On iOS and Android, a received picture or file opens on a tap. Until now a phone showed a 640px
+  thumbnail of a picture and only the name of any other file, so a report, a log or a video an
+  agent sent could not be opened at all.
+  - iOS opens it in QuickLook, which zooms a picture, plays a video, reads a PDF or a text file,
+    and shares or saves any of them.
+  - Android hands it to the app that opens its type, or offers the share sheet when none does.
+    A file is never handed on as an app package, whatever its sender says it is.
+  - The long press is still the message menu.
+  - The file is downloaded and decrypted into the app's cache the first time it is opened, kept
+    there for the next time, and deleted at sign-out.
+
 ## v0.1.9 — 2026-11-30
 
 - On iOS, Settings → Account says "Linked as @you:server" when your Matrix account is already

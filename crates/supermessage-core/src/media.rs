@@ -29,6 +29,10 @@ use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::{OwnedMxcUri, UInt};
 use matrix_sdk::Client;
+use sha2::{Digest, Sha256};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::error::{CoreError, CoreResult};
 
@@ -232,6 +236,99 @@ fn to_data_uri(bytes: &[u8]) -> Option<String> {
     Some(format!("data:{mime};base64,{encoded}"))
 }
 
+/// A media message's file on this device, for a host that opens, previews or
+/// shares files by path.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MediaFile {
+    /// Where the decrypted file is, inside the folder the host chose.
+    pub path: String,
+    /// Its name, as the sender gave it and made safe (see [`safe_filename`]).
+    pub filename: String,
+    /// The type the sender declared. A claim, not a fact: a viewer should
+    /// still judge the bytes.
+    pub mimetype: Option<String>,
+    /// Its size on disk, in bytes.
+    pub size: u64,
+}
+
+/// A sender's file name made safe to use as one path component: only what
+/// follows the last `/` or `\\`, trimmed, and `download` when nothing usable
+/// is left. A name is not a path, and the sender controls this string.
+pub fn safe_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let base: String = base.chars().filter(|c| !c.is_control()).collect();
+    if base.is_empty() || base == "." || base == ".." {
+        "download".to_string()
+    } else {
+        base
+    }
+}
+
+/// Puts a message's whole file in `dir` and returns where it is, for a host
+/// that opens, previews or shares files by path (QuickLook on iOS, a content
+/// URI on Android).
+///
+/// Each event gets its own folder, named from a hash of its id, so two
+/// messages carrying `log.txt` never replace each other and nothing in the id
+/// can climb out of `dir`. Inside it the file keeps its sender's name (see
+/// [`safe_filename`]), because that name is what a share sheet or another app
+/// shows.
+///
+/// A file already there is returned without `fetch` running, so opening it
+/// again costs nothing. The bytes are written beside it under a temporary
+/// name and renamed into place, so a failed or interrupted write never leaves
+/// something a later call would take for the finished file.
+pub async fn store_media_file<F, Fut>(
+    dir: &Path,
+    event_id: &str,
+    filename: &str,
+    fetch: F,
+) -> CoreResult<PathBuf>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = CoreResult<Vec<u8>>>,
+{
+    let folder = dir.join(event_folder(event_id));
+    let path = folder.join(safe_filename(filename));
+    if tokio::fs::metadata(&path)
+        .await
+        .is_ok_and(|meta| meta.is_file())
+    {
+        return Ok(path);
+    }
+
+    let bytes = fetch().await?;
+    let io = |what: &str, e: std::io::Error| CoreError::Protocol(format!("could not {what}: {e}"));
+    tokio::fs::create_dir_all(&folder)
+        .await
+        .map_err(|e| io("create the media folder", e))?;
+    static PARTIAL: AtomicU64 = AtomicU64::new(0);
+    let partial = folder.join(format!(
+        ".partial-{}-{}",
+        std::process::id(),
+        PARTIAL.fetch_add(1, Ordering::Relaxed)
+    ));
+    if let Err(e) = tokio::fs::write(&partial, &bytes).await {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(io("write the file", e));
+    }
+    if let Err(e) = tokio::fs::rename(&partial, &path).await {
+        let _ = tokio::fs::remove_file(&partial).await;
+        return Err(io("move the file into place", e));
+    }
+    Ok(path)
+}
+
+/// One event's folder name: the first 16 bytes of the SHA-256 of its id, in
+/// hex. Event ids carry `$`, `:` and, from old room versions, a sender-chosen
+/// local part, none of which belongs in a path.
+fn event_folder(event_id: &str) -> String {
+    Sha256::digest(event_id.as_bytes())[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,5 +404,108 @@ mod tests {
     #[test]
     fn refuses_to_encode_bytes_that_do_not_sniff_to_a_known_format() {
         assert_eq!(to_data_uri(b"definitely not an image"), None);
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sm-media-file-{name}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    async fn bytes(b: &'static [u8]) -> CoreResult<Vec<u8>> {
+        Ok(b.to_vec())
+    }
+
+    #[tokio::test]
+    async fn the_file_lands_in_the_folder_under_its_own_name() {
+        let dir = scratch("lands");
+        let path = store_media_file(&dir, "$abc:x", "report.pdf", || bytes(b"%PDF"))
+            .await
+            .unwrap();
+        assert!(path.starts_with(&dir));
+        assert_eq!(path.file_name().unwrap(), "report.pdf");
+        assert_eq!(std::fs::read(&path).unwrap(), b"%PDF");
+    }
+
+    /// Two messages may carry files with the same name; neither may replace
+    /// the other.
+    #[tokio::test]
+    async fn two_events_with_one_name_do_not_collide() {
+        let dir = scratch("collide");
+        let a = store_media_file(&dir, "$a:x", "log.txt", || bytes(b"first"))
+            .await
+            .unwrap();
+        let b = store_media_file(&dir, "$b:x", "log.txt", || bytes(b"second"))
+            .await
+            .unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&a).unwrap(), b"first");
+        assert_eq!(std::fs::read(&b).unwrap(), b"second");
+    }
+
+    /// Opening the same file twice costs no second download.
+    ///
+    /// Mutation seen failing: fetching whether or not the file is there.
+    #[tokio::test]
+    async fn a_file_already_there_is_not_fetched_again() {
+        let dir = scratch("reuse");
+        let first = store_media_file(&dir, "$a:x", "a.png", || bytes(b"png"))
+            .await
+            .unwrap();
+        let again = store_media_file(&dir, "$a:x", "a.png", || async {
+            Err::<Vec<u8>, _>(CoreError::Network("must not fetch".into()))
+        })
+        .await
+        .unwrap();
+        assert_eq!(first, again);
+        assert_eq!(std::fs::read(&again).unwrap(), b"png");
+    }
+
+    /// A failed download leaves nothing that a later call would mistake for
+    /// the file.
+    #[tokio::test]
+    async fn a_failed_fetch_leaves_no_file_behind() {
+        let dir = scratch("failed");
+        let err = store_media_file(&dir, "$a:x", "a.bin", || async {
+            Err::<Vec<u8>, _>(CoreError::Network("offline".into()))
+        })
+        .await;
+        assert!(err.is_err());
+        let after = store_media_file(&dir, "$a:x", "a.bin", || bytes(b"real"))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&after).unwrap(), b"real");
+    }
+
+    /// The event id is the sender's string as much as the name is: neither
+    /// may climb out of the folder.
+    #[tokio::test]
+    async fn nothing_from_the_event_escapes_the_folder() {
+        let dir = scratch("escape");
+        for (event_id, name) in [
+            ("$../../etc:x", "passwd"),
+            ("$a/b\\c:x", "x.txt"),
+            ("..", "y"),
+        ] {
+            let path = store_media_file(&dir, event_id, name, || bytes(b"x"))
+                .await
+                .unwrap();
+            let parent = path.parent().unwrap();
+            assert_eq!(parent.parent().unwrap(), dir.as_path(), "{event_id}");
+            assert!(!parent.file_name().unwrap().to_str().unwrap().contains(".."));
+        }
     }
 }

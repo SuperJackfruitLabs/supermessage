@@ -759,16 +759,31 @@ impl Core {
         Ok(self.block(self.session.member_avatar(&mxc_uri))?)
     }
 
-    /// An event's media as a `data:` URI, fetched and decrypted.
-    ///
-    /// There is deliberately no `media_download` here, unlike the desktop
-    /// host. That command exists to open a *save panel* and write the bytes to
-    /// a path the person chooses — a desktop gesture. On iOS the host fetches
-    /// with this and hands the result to a share sheet, which is the platform's
-    /// own answer to the same question and needs no file picker crossing the
-    /// FFI.
+    /// An event's media as a `data:` URI: a 640px thumbnail of an image, and
+    /// `None` for anything that is not an image. For the file itself, see
+    /// [`Self::media_file`].
     pub fn media_fetch(&self, event_id: String) -> Result<Option<String>, FfiError> {
         Ok(self.block(self.session.media_fetch(&event_id))?)
+    }
+
+    /// A media message's whole file, fetched, decrypted and written into
+    /// `cache_dir`, for QuickLook, a share sheet or another app to open by
+    /// path. `None` when `event_id` is not a media message in the focused
+    /// room.
+    ///
+    /// There is deliberately no `media_download` here, unlike the desktop
+    /// host: that one opens a save panel, a desktop gesture. A phone saves or
+    /// shares from this file with its own sheet. The folder is the host's to
+    /// choose and to empty at sign-out; it holds decrypted copies.
+    pub fn media_file(
+        &self,
+        event_id: String,
+        cache_dir: String,
+    ) -> Result<Option<supermessage_core::media::MediaFile>, FfiError> {
+        Ok(self.block(
+            self.session
+                .media_file(&event_id, std::path::Path::new(&cache_dir)),
+        )?)
     }
 
     /// An audio message's file, fetched, decrypted, and ready for this host's

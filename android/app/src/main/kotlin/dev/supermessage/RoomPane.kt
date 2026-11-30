@@ -298,6 +298,9 @@ internal fun RoomPane(
                                 session.toggleReaction(row.item.eventId, key, currentRoomId)
                             }
                         },
+                        onOpenMedia = { row ->
+                            row.item.eventId?.let { id -> scope.launch { openReceivedFile(appContext, session, id) } }
+                        },
                         // The event id is the gate's own, which the decision
                         // references; the card supplies what it resolves.
                         // Both are needed and neither side has both.

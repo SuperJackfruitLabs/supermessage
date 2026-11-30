@@ -1852,7 +1852,7 @@ impl Session {
         let parsed_event_id =
             EventId::parse(event_id).map_err(|e| CoreError::Protocol(e.to_string()))?;
 
-        let Some((source, filename)) = self.focused.media_descriptor(&parsed_event_id).await?
+        let Some((source, filename, _)) = self.focused.media_descriptor(&parsed_event_id).await?
         else {
             return Ok(None);
         };
@@ -1873,6 +1873,44 @@ impl Session {
             .map_err(|e| CoreError::Protocol(format!("could not write {}: {e}", path.display())))?;
 
         Ok(Some(path.display().to_string()))
+    }
+
+    /// A media message's whole file, fetched, decrypted and put in `dir`, for
+    /// a host that opens, previews or shares files by path: QuickLook on
+    /// iOS, a content URI on Android. `Ok(None)` when `event_id` is not a
+    /// media message in the focused room.
+    ///
+    /// `dir` is the host's to choose and to clear (a cache folder the system
+    /// may purge, emptied at sign-out): these are decrypted copies of what may
+    /// be encrypted messages. A file already there is not fetched again; see
+    /// [`media::store_media_file`].
+    pub async fn media_file(
+        &self,
+        event_id: &str,
+        dir: &std::path::Path,
+    ) -> CoreResult<Option<media::MediaFile>> {
+        let client = self.require_client().await?;
+        let parsed_event_id =
+            EventId::parse(event_id).map_err(|e| CoreError::Protocol(e.to_string()))?;
+        let Some((source, filename, mimetype)) =
+            self.focused.media_descriptor(&parsed_event_id).await?
+        else {
+            return Ok(None);
+        };
+        let path = media::store_media_file(dir, event_id, &filename, || {
+            media::message_media_file(&client, source)
+        })
+        .await?;
+        let size = tokio::fs::metadata(&path)
+            .await
+            .map(|meta| meta.len())
+            .unwrap_or_default();
+        Ok(Some(media::MediaFile {
+            path: path.display().to_string(),
+            filename,
+            mimetype,
+            size,
+        }))
     }
 
     /// An `m.audio`'s file, fetched (and decrypted, in an encrypted room, by

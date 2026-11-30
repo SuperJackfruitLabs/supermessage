@@ -66,6 +66,7 @@ open class StubCore : CoreInterface {
     override fun markRoomReadFromList(roomId: kotlin.String): kotlin.Boolean = throw NotImplementedError()
     override fun mediaAudio(eventId: kotlin.String, opusInCaf: kotlin.Boolean): PlayableAudio? = throw NotImplementedError()
     override fun mediaFetch(eventId: kotlin.String): kotlin.String? = throw NotImplementedError()
+    override fun mediaFile(eventId: kotlin.String, cacheDir: kotlin.String): MediaFile? = throw NotImplementedError()
     override fun memberAvatar(mxcUri: kotlin.String): kotlin.String? = throw NotImplementedError()
     override fun recoverWithKey(recoveryKey: kotlin.String): Unit = throw NotImplementedError()
     override fun recoveryState(): kotlin.String = throw NotImplementedError()

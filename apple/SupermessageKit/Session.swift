@@ -40,6 +40,8 @@ public final class Session {
     /// Senders' faces, keyed by `mxc:` URI — see `AvatarCache.forMembers`.
     public let faces: AvatarCache
     public let media: MediaCache
+    /// Received files on this device, for QuickLook and the share sheet.
+    public let files: MediaFiles
     /// Plays voice notes and audio messages, one at a time.
     public let voice: VoicePlayer
     public let timeline: TimelineStore
@@ -78,6 +80,7 @@ public final class Session {
         avatars = AvatarCache(client: client)
         faces = AvatarCache.forMembers(client: client)
         media = MediaCache(client: client)
+        files = MediaFiles(client: client)
         voice = VoicePlayer(client: client)
         timeline = TimelineStore(client: client, sink: pump)
         live = LiveStore(turns: client)
@@ -1111,6 +1114,7 @@ public final class Session {
         replies.clearAll()
         await staged.discard()
         voice.stop()
+        files.clear()
         spaces.clear()
         avatars.clear()
         faces.clear()

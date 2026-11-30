@@ -493,6 +493,10 @@ public actor CoreClient {
         try await run { try $0.mediaFetch(eventId: eventId) }
     }
 
+    public func mediaFile(eventId: String, cacheDir: String) async throws -> MediaFile? {
+        try await run { try $0.mediaFile(eventId: eventId, cacheDir: cacheDir) }
+    }
+
     public func mediaAudio(eventId: String, opusInCaf: Bool) async throws -> PlayableAudio? {
         try await run { try $0.mediaAudio(eventId: eventId, opusInCaf: opusInCaf) }
     }

@@ -1,3 +1,4 @@
+import QuickLook
 import SupermessageFFI
 import SupermessageKit
 import SwiftUI
@@ -603,6 +604,7 @@ struct TimelineList: UIViewRepresentable {
                                 onReply: { self.startReply(row) },
                                 onReact: { key in self.react(row, key) },
                                 onQuoteTap: canJump ? { self.jumpToParent(of: row) } : nil,
+                                onOpen: row.item.eventId == nil ? nil : { self.openMedia(row) },
                                 onDecide: { answer in await self.decide(row, answer) },
                                 // Always given to the answer's row: the
                                 // footer draws nothing until the turn is
@@ -940,6 +942,34 @@ struct TimelineList: UIViewRepresentable {
         /// Ask before deleting. A redaction is permanent and public, which is
         /// exactly the shape of action that should not happen on one tap of a
         /// menu the reader opened by long-pressing.
+        /// QuickLook's data source, kept here: `QLPreviewController` holds
+        /// its `dataSource` weakly, so one made inside `openMedia` would be
+        /// gone before the preview asked it anything.
+        private var preview: FilePreview?
+
+        /// Open a picture's or a file's whole file in QuickLook, which zooms
+        /// a picture, plays a video, reads a PDF or a log, and shares or saves
+        /// any of them from its own button.
+        fileprivate func openMedia(_ row: TimelineRow) {
+            guard let eventId = row.item.eventId, let view = list else { return }
+            Task {
+                guard let url = await self.session.files.url(for: eventId) else {
+                    let alert = UIAlertController(
+                        title: "Couldn’t open this file",
+                        message: "It could not be downloaded. Try again in a moment.",
+                        preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: "OK", style: .default))
+                    view.window?.rootViewController?.topmostPresented.present(alert, animated: true)
+                    return
+                }
+                let source = FilePreview(url: url)
+                self.preview = source
+                let controller = QLPreviewController()
+                controller.dataSource = source
+                view.window?.rootViewController?.topmostPresented.present(controller, animated: true)
+            }
+        }
+
         fileprivate func confirmDelete(_ row: TimelineRow) {
             guard let roomId = timeline.roomId, let view = list else { return }
             let sheet = UIAlertController(
@@ -1374,6 +1404,23 @@ extension Notification.Name {
     /// binding because the button is SwiftUI and the scroll view is UIKit, and
     /// a one-shot command is not state either of them owns.
     static let scrollTimelineToNewest = Notification.Name("dev.supermessage.scrollTimelineToNewest")
+}
+
+/// One file for QuickLook to show.
+final class FilePreview: NSObject, QLPreviewControllerDataSource {
+    let url: URL
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int)
+        -> QLPreviewItem
+    {
+        url as NSURL
+    }
 }
 
 extension UIViewController {

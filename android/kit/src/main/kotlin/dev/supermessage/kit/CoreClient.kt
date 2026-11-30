@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.supermessage_core.Acknowledgement
 import uniffi.supermessage_core.AccountDto
+import uniffi.supermessage_core.MediaFile
 import uniffi.supermessage_core.AttentionV2Decision
 import uniffi.supermessage_core.ChecksWaitingDecision
 import uniffi.supermessage_core.GateV2Decision
@@ -492,6 +493,13 @@ class CoreClient(
     suspend fun memberAvatar(mxcUri: String): String? = run { it.memberAvatar(mxcUri) }
 
     suspend fun mediaFetch(eventId: String): String? = run { it.mediaFetch(eventId) }
+
+    /**
+     * A media message's whole file, decrypted into [cacheDir]; `null` when
+     * [eventId] is not a media message in the open room.
+     */
+    suspend fun mediaFile(eventId: String, cacheDir: String): MediaFile? =
+        run { it.mediaFile(eventId, cacheDir) }
 
     /**
      * An audio message's file, typed from its bytes. [opusInCaf] is `false`

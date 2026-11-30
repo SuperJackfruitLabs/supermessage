@@ -784,16 +784,24 @@ public protocol CoreProtocol : AnyObject {
     func mediaAudio(eventId: String, opusInCaf: Bool) throws  -> PlayableAudio?
     
     /**
-     * An event's media as a `data:` URI, fetched and decrypted.
-     *
-     * There is deliberately no `media_download` here, unlike the desktop
-     * host. That command exists to open a *save panel* and write the bytes to
-     * a path the person chooses — a desktop gesture. On iOS the host fetches
-     * with this and hands the result to a share sheet, which is the platform's
-     * own answer to the same question and needs no file picker crossing the
-     * FFI.
+     * An event's media as a `data:` URI: a 640px thumbnail of an image, and
+     * `None` for anything that is not an image. For the file itself, see
+     * [`Self::media_file`].
      */
     func mediaFetch(eventId: String) throws  -> String?
+    
+    /**
+     * A media message's whole file, fetched, decrypted and written into
+     * `cache_dir`, for QuickLook, a share sheet or another app to open by
+     * path. `None` when `event_id` is not a media message in the focused
+     * room.
+     *
+     * There is deliberately no `media_download` here, unlike the desktop
+     * host: that one opens a save panel, a desktop gesture. A phone saves or
+     * shares from this file with its own sheet. The folder is the host's to
+     * choose and to empty at sign-out; it holds decrypted copies.
+     */
+    func mediaFile(eventId: String, cacheDir: String) throws  -> MediaFile?
     
     /**
      * A member's avatar as a `data:` URI, given its `mxc:` URI.
@@ -1729,19 +1737,34 @@ open func mediaAudio(eventId: String, opusInCaf: Bool)throws  -> PlayableAudio? 
 }
     
     /**
-     * An event's media as a `data:` URI, fetched and decrypted.
-     *
-     * There is deliberately no `media_download` here, unlike the desktop
-     * host. That command exists to open a *save panel* and write the bytes to
-     * a path the person chooses — a desktop gesture. On iOS the host fetches
-     * with this and hands the result to a share sheet, which is the platform's
-     * own answer to the same question and needs no file picker crossing the
-     * FFI.
+     * An event's media as a `data:` URI: a 640px thumbnail of an image, and
+     * `None` for anything that is not an image. For the file itself, see
+     * [`Self::media_file`].
      */
 open func mediaFetch(eventId: String)throws  -> String? {
     return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_supermessage_ffi_fn_method_core_media_fetch(self.uniffiClonePointer(),
         FfiConverterString.lower(eventId),$0
+    )
+})
+}
+    
+    /**
+     * A media message's whole file, fetched, decrypted and written into
+     * `cache_dir`, for QuickLook, a share sheet or another app to open by
+     * path. `None` when `event_id` is not a media message in the focused
+     * room.
+     *
+     * There is deliberately no `media_download` here, unlike the desktop
+     * host: that one opens a save panel, a desktop gesture. A phone saves or
+     * shares from this file with its own sheet. The folder is the host's to
+     * choose and to empty at sign-out; it holds decrypted copies.
+     */
+open func mediaFile(eventId: String, cacheDir: String)throws  -> MediaFile? {
+    return try  FfiConverterOptionTypeMediaFile.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_supermessage_ffi_fn_method_core_media_file(self.uniffiClonePointer(),
+        FfiConverterString.lower(eventId),
+        FfiConverterString.lower(cacheDir),$0
     )
 })
 }
@@ -4841,6 +4864,30 @@ fileprivate struct FfiConverterOptionTypeMatrixLinkTarget: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeMediaFile: FfiConverterRustBuffer {
+    typealias SwiftType = MediaFile?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeMediaFile.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeMediaFile.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeNewRoomNotice: FfiConverterRustBuffer {
     typealias SwiftType = NewRoomNotice?
 
@@ -5652,6 +5699,8 @@ fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
         return dict
     }
 }
+
+
 
 
 
@@ -7005,7 +7054,10 @@ private var initializationResult: InitializationResult = {
     if (uniffi_supermessage_ffi_checksum_method_core_media_audio() != 15242) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_supermessage_ffi_checksum_method_core_media_fetch() != 27382) {
+    if (uniffi_supermessage_ffi_checksum_method_core_media_fetch() != 32356) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_method_core_media_file() != 24272) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_member_avatar() != 39314) {
