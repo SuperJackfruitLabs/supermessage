@@ -13,7 +13,7 @@ import { createRoomsStore } from "./rooms.svelte";
 import { editTargetStore } from "./editTarget.svelte";
 import { replyTargetStore } from "./replyTarget.svelte";
 import type { DiffEnvelope } from "./diff";
-import type { Membership, RoomRow, RoomSummary } from "$lib/ipc";
+import type { Membership, ReauthOutcome, RoomRow, RoomSummary } from "$lib/ipc";
 
 /**
  * A row, as the core delivers one. The store tracks whole rows now, so a
@@ -87,8 +87,15 @@ function makeFakeSessionCommands(onArm: () => void) {
     oauthLogin: vi.fn(async (_homeserver: string) => {
       onArm();
     }),
+    oauthReauth: vi.fn(async (): Promise<ReauthOutcome> => {
+      onArm();
+      return reauthAnswer();
+    }),
   };
 }
+
+/** What the fake core answers a sign-in again with; a test may change it. */
+let reauthAnswer: () => ReauthOutcome = () => "keptDevice";
 
 function makeStore(
   channel: ReturnType<typeof makeChannel>,
@@ -234,6 +241,36 @@ describe("roomsStore: re-arming the tracker on a new session", () => {
 // The timeline half of that is free — nothing re-subscribes. The header was
 // not: it looked the selected id up in `rooms` and, finding nothing, fell
 // back to the raw `!id:server`. This is the store-side half of the fix.
+describe("roomsStore: signing in again after the homeserver refused the session", () => {
+  it("takes the restarted room list from seq 1, as after a sign-in", async () => {
+    const channel = makeChannel();
+    const store = makeStore(channel);
+    channel.emit(env(1, [{ op: "reset", values: [room("!a:x")] }]));
+    channel.emit(env(2, [{ op: "pushBack", value: room("!b:x") }]));
+    reauthAnswer = () => "keptDevice";
+
+    expect(await store.signInAgain()).toBe("keptDevice");
+
+    // The core restarted the room list on the new tokens, at seq 1.
+    channel.emit(env(1, [{ op: "reset", values: [room("!a:x"), room("!b:x")] }]));
+    expect(store.rooms.map((r) => r.room.id)).toEqual(["!a:x", "!b:x"]);
+  });
+
+  it("seeds the roster back when nothing restarted", async () => {
+    const channel = makeChannel();
+    const resync = vi.fn(async (): Promise<[number, RoomRow[]]> => [7, [room("!kept:x")]]);
+    const store = makeStore(channel, resync);
+    channel.emit(env(1, [{ op: "reset", values: [room("!kept:x")] }]));
+    reauthAnswer = () => "deviceRemoved";
+
+    expect(await store.signInAgain()).toBe("deviceRemoved");
+
+    expect(resync).toHaveBeenCalled();
+    expect(store.rooms.map((r) => r.room.id)).toEqual(["!kept:x"]);
+    reauthAnswer = () => "keptDevice";
+  });
+});
+
 describe("the selected room's name", () => {
   function named(id: string, name: string): RoomRow {
     const row = room(id);

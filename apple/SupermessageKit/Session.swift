@@ -28,6 +28,10 @@ public final class Session {
     public private(set) var phase: Phase = .starting
     /// The last thing worth telling the reader about, or `nil`.
     public private(set) var failure: String?
+    /// The homeserver refused this OAuth session and it waits for the reader
+    /// to sign in again (`signInAgain`), or `nil`. The phase stays
+    /// `.signedIn` meanwhile: nothing is signed out or deleted.
+    public private(set) var reauth: ReauthPrompt?
 
     public let connection = ConnectionStore()
     public let rooms: RoomsStore
@@ -296,6 +300,80 @@ public final class Session {
         } catch {
             failure = "Couldn't sign in."
         }
+    }
+
+    /// Signs this session in again after the homeserver refused it
+    /// (`reauth`), through the homeserver's own page, as `signInWithOAuth`
+    /// does. The core keeps this device when the homeserver still has it,
+    /// so its keys and history stay; otherwise it makes a new one.
+    ///
+    /// The streams restart on the new tokens, so the stores take them as at
+    /// a sign-in: the room list is seeded again rather than carried across
+    /// a sequence the core restarted. A new device starts its stores afresh.
+    public func signInAgain(
+        authenticate: (_ page: URL, _ callbackScheme: String) async throws -> URL
+    ) async {
+        guard reauth != nil else { return }
+        reauth?.problem = nil
+        do {
+            let start = try await client.oauthReauthStart()
+            guard let page = URL(string: start.url) else {
+                await client.oauthLoginAbort()
+                reauth?.problem = "The homeserver sent something this app didn't understand."
+                return
+            }
+            let callback: URL
+            do {
+                callback = try await authenticate(page, start.callbackScheme)
+            } catch {
+                // Closed or cancelled: the prompt stays, with nothing to add.
+                await client.oauthLoginAbort()
+                return
+            }
+            // The core restarts the streams on this sink as it finishes, so
+            // the drain ends first and the pump is fresh before it does.
+            pump.finish()
+            drainTask?.cancel()
+            drainTask = nil
+            rooms.clear()
+            prepareForNewSession()
+            let outcome: ReauthOutcome
+            do {
+                outcome = try await client.oauthReauthFinish(
+                    callbackUrl: callback.absoluteString, sink: pump)
+            } catch {
+                beginDraining()
+                await load()
+                throw error
+            }
+            if outcome == .newDevice { forgetOldDevice() }
+            reauth = ReauthPrompt.after(outcome)
+            beginDraining()
+            await load()
+            if outcome == .newDevice { setUpRecoveryIfNeeded() }
+        } catch let error as FfiError {
+            if case .Auth(let message) = error, message.hasPrefix("Sign in as") {
+                reauth?.problem = message
+            } else if case .Auth = error {
+                reauth?.problem = "Sign-in was not completed."
+            } else {
+                reauth?.problem = ErrorPresenter.message(for: error)
+            }
+        } catch {
+            reauth?.problem = "Couldn't sign in."
+        }
+    }
+
+    /// What the old device's stores were showing: a new device starts its
+    /// own, and the open room's timeline belonged to the old client.
+    private func forgetOldDevice() {
+        timeline.clear()
+        timeline.resume()
+        live.clear()
+        typing.focus(nil)
+        spaces.clear()
+        avatars.clear()
+        faces.clear()
     }
 
     /// Send what is in the composer: the text, the attachment, or both.
@@ -1039,6 +1117,7 @@ public final class Session {
         edits.clearAll()
         safety.clear()
         streamsDeferred = false
+        reauth = nil
         phase = .signedOut
     }
 
@@ -1077,15 +1156,16 @@ public final class Session {
     private func handle(_ event: FfiEvent) {
         switch event {
         case let .connection(state):
-            connection.apply(state)
             // The homeserver ended an OAuth session and refreshing could not
-            // bring it back (`core::auth::oauth::spawn_expiry_watch`): sign
-            // out here too, and the sign-in screen asks for a fresh sign-in.
-            if state.state == "signed_out", phase == .signedIn {
-                Task { [weak self] in
-                    await self?.signOut()
-                    self?.failure = "Your session ended. Sign in again."
-                }
+            // bring it back (`core::auth::oauth::spawn_expiry_watch`). Nothing
+            // is signed out: the reader is asked to sign in again, and what is
+            // on screen stays. The prompt says why, so the bar says only that
+            // nothing is coming in.
+            if let prompt = ReauthPrompt(connection: state) {
+                if phase == .signedIn { reauth = prompt }
+                connection.apply(ConnectionState(state: "offline", message: nil))
+            } else {
+                connection.apply(state)
             }
         case let .roomsDiff(envelope):
             rooms.handle(envelope)

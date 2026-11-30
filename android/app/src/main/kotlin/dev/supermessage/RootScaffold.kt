@@ -3,6 +3,7 @@ package dev.supermessage
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -146,6 +147,8 @@ internal fun RootScaffold(
      * and the pane count is taken from the width left beside it; `null` changes nothing.
      */
     navigation: ShellNavigation? = null,
+    /** Drawn over whichever phase is showing, inside the same system-bar padding. */
+    overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     // Fix 4's blocker 1: systemBarsPadding() used to live only on
     // SignedIn's own ListDetailPaneScaffold (below), so STARTING and
@@ -180,6 +183,7 @@ internal fun RootScaffold(
             Session.Phase.SIGNED_IN ->
                 SignedIn(Modifier, listPaneContent, detailPaneContent, extraPaneContent, onBackFromDetail, navigation)
         }
+        overlay()
     }
 }
 

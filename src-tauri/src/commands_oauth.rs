@@ -15,7 +15,7 @@ use std::time::Duration;
 use matrix_sdk::utils::local_server::{
     LocalServerBuilder, LocalServerIpAddress, LocalServerResponse, LocalServerShutdownHandle,
 };
-use supermessage_core::auth::oauth::LoginOptions;
+use supermessage_core::auth::oauth::{LoginOptions, ReauthOutcome};
 use supermessage_core::error::CoreError;
 use supermessage_core::session::Session;
 use tauri::{AppHandle, State};
@@ -58,13 +58,59 @@ pub async fn oauth_login(
     session: State<'_, Session>,
     pending: State<'_, OAuthLoginState>,
 ) -> Result<(), CoreError> {
+    let core: &Session = &session;
+    let callback = through_browser(&app, core, &pending, |redirect| async move {
+        core.oauth_start(&homeserver, &redirect).await
+    })
+    .await?;
+    session
+        .oauth_finish_and_start(&callback, Arc::new(TauriSink(app)))
+        .await
+}
+
+/// Signs this session in again after the homeserver refused it (the
+/// connection's `signed_out` state), through the same browser round trip as
+/// [`oauth_login`]. Keeps the device when the homeserver still has it
+/// (`Session::oauth_reauth_start`).
+///
+/// Answers how it ended: `keptDevice`, `newDevice`, or `deviceRemoved`
+/// when one more sign-in is needed, for a new device.
+#[tauri::command]
+pub async fn oauth_reauth(
+    app: AppHandle,
+    session: State<'_, Session>,
+    pending: State<'_, OAuthLoginState>,
+) -> Result<ReauthOutcome, CoreError> {
+    let core: &Session = &session;
+    let callback = through_browser(&app, core, &pending, |redirect| async move {
+        core.oauth_reauth_start(&redirect).await
+    })
+    .await?;
+    session
+        .oauth_reauth_finish_and_start(&callback, Arc::new(TauriSink(app)))
+        .await
+}
+
+/// Listens on a loopback port, has `start` begin the sign-in with it as the
+/// redirect, opens the page `start` returns in the system browser and waits
+/// for the browser to come back. Returns the URL it came back to.
+async fn through_browser<F, Fut>(
+    app: &AppHandle,
+    session: &Session,
+    pending: &OAuthLoginState,
+    start: F,
+) -> Result<String, CoreError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, CoreError>>,
+{
     let (redirect, waiting) = LocalServerBuilder::new()
         .ip_address(LocalServerIpAddress::Localhostv4)
         .response(LocalServerResponse::Html(DONE_PAGE.to_owned()))
         .spawn()
         .await
         .map_err(|e| CoreError::Network(format!("could not listen for the sign-in: {e}")))?;
-    let url = session.oauth_start(&homeserver, redirect.as_str()).await?;
+    let url = start(redirect.to_string()).await?;
     if let Some(previous) = pending
         .0
         .lock()
@@ -87,9 +133,7 @@ pub async fn oauth_login(
         session.oauth_abort().await;
         return Err(CoreError::Auth("Sign-in was cancelled.".into()));
     };
-    session
-        .oauth_finish_and_start(&format!("{redirect}?{}", query.0), Arc::new(TauriSink(app)))
-        .await
+    Ok(format!("{redirect}?{}", query.0))
 }
 
 /// Gives up the sign-in under way: the person closed the browser, or chose

@@ -145,6 +145,16 @@ public actor CoreClient {
         await run { $0.oauthLoginAbort() }
     }
 
+    public func oauthReauthStart() async throws -> OAuthStart {
+        try await run { try $0.oauthReauthStart() }
+    }
+
+    public func oauthReauthFinish(callbackUrl: String, sink: any CoreEventSink) async throws
+        -> ReauthOutcome
+    {
+        try await run { try $0.oauthReauthFinish(callbackUrl: callbackUrl, sink: sink) }
+    }
+
     public func restoreSession(sink: any CoreEventSink) async throws -> Bool {
         try await run { try $0.restoreSession(sink: sink) }
     }

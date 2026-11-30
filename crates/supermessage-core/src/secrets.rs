@@ -79,14 +79,23 @@ pub const KEY_PUSHER: &str = "push_pusher";
 /// can delete them. Like [`KEY_PUSHER`], not a secret, but the session's.
 pub const KEY_LIVE_ACTIVITY: &str = "live_activity_tokens";
 
+/// Key under which the name of the store directory is kept, when it is not
+/// the default `store`. Set only when an OAuth session signs in again as a
+/// new device (`Session::oauth_reauth_finish_and_start`): the new device's
+/// store is made beside the old one and replaces it only once the sign-in
+/// is done, so a sign-in that fails or is cancelled loses nothing. Deleted
+/// with the session.
+pub const KEY_STORE_DIR: &str = "store_dir";
+
 /// Every key this module stores, for a migration that moves them all.
-pub const ALL_KEYS: [&str; 6] = [
+pub const ALL_KEYS: [&str; 7] = [
     KEY_SESSION,
     KEY_OAUTH_SESSION,
     KEY_STORE_PASSPHRASE,
     KEY_HOMESERVER_URL,
     KEY_PUSHER,
     KEY_LIVE_ACTIVITY,
+    KEY_STORE_DIR,
 ];
 
 /// A place to put secrets. Implemented for real by [`KeyringStore`] (the OS

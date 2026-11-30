@@ -654,8 +654,10 @@ export interface CoreError {
  * doc comments reserve it for future use.
  *
  * `"signed_out"` is `ConnectionPayload::signed_out`: the homeserver ended an
- * OAuth session and refreshing could not bring it back, so the app signs out
- * and asks for a sign-in.
+ * OAuth session and refreshing could not bring it back. Nothing is signed
+ * out: the app asks the person to sign in again (`oauthReauth`), and the
+ * message says whether that keeps this device (`keeps_device`) or makes a
+ * new one (`new_device`). See `reauth.ts`.
  */
 export type ConnectionState = "offline" | "syncing" | "live" | "error" | "signed_out";
 
@@ -1401,8 +1403,20 @@ export function makeSessionCommands(onArm: () => void) {
       onArm();
       await invoke<void>("oauth_login", { homeserver });
     },
+    /**
+     * Signs a refused OAuth session in again in the system browser, keeping
+     * this device when the homeserver still has it. The core restarts the
+     * streams on the new tokens unless the answer is `deviceRemoved`.
+     */
+    async oauthReauth(): Promise<ReauthOutcome> {
+      onArm();
+      return invoke<ReauthOutcome>("oauth_reauth");
+    },
   };
 }
+
+/** How signing in again ended (`core::auth::oauth::ReauthOutcome`). */
+export type ReauthOutcome = "keptDevice" | "newDevice" | "deviceRemoved";
 
 /** How a homeserver lets people sign in (`core::auth::oauth::LoginOptions`). */
 export interface LoginOptions {

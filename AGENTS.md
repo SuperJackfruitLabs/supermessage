@@ -145,10 +145,26 @@ android/             — the native Android app (Gradle, over the Rust core via 
   under the process name (`main`, `nse`): on iOS the notification extension
   restores the same session from the shared keychain, and a refresh token
   replayed by the other process would remove the device. A refresh the server
-  refuses reaches the host as the connection state `signed_out`, and every
-  host then signs out and shows sign-in. Not yet: re-authenticating a
-  soft-logged-out device in place (the host signs out instead), QR login
-  (MSC4108), and account management links.
+  refuses (expired, revoked, a reused refresh token, an admin sign-out) is
+  heard by `auth::oauth::spawn_expiry_watch`, which asks the homeserver with
+  the refused access token, unrefreshed, whether the device survived
+  (`device_survives`: `soft_logout`, asked after the refusal because the
+  refusal itself can remove the device) and records `Session::reauth`. The
+  host gets the connection state `signed_out` with `keeps_device` or
+  `new_device`, and asks the person to **sign in again** — nothing is signed
+  out or deleted while it waits. `Session::oauth_reauth_start`/
+  `oauth_reauth_finish_and_start` go back through the homeserver's page with
+  the registered client id. When the device survives, the sign-in names it
+  (MSC2967 device scope) and finishes on the active client, so the store,
+  keys and history stay; the homeserver's copy of the device's keys is then
+  checked (`device_keys_on_server`), and a device made again empty is revoked
+  and answered `DeviceRemoved` (one more sign-in). When it did not survive,
+  the sign-in makes a new device into `store-<device id>` beside the old
+  store, which replaces it only once the sign-in is done (`store_dir` key);
+  earlier encrypted messages then need the recovery key. A sign-in as anyone
+  else is refused, and the client rebuilt from the stored session so their
+  tokens are never used. Password sessions have no watch and behave as
+  before. Not yet: QR login (MSC4108), and account management links.
 - **Sync:** Simplified Sliding Sync (MSC4186) via the SDK's SyncService; `/sync` v3 fallback for older servers.
 - **E2EE:** SDK crypto (vodozemac): cross-signing, SSSS key backup, emoji/SAS device verification. Never hand-roll crypto.
 - **Media:** authenticated media endpoints (spec ≥1.11).

@@ -43,9 +43,11 @@ import uniffi.supermessage_core.RoomInfoDto
 import uniffi.supermessage_core.RoomMemberDto
 import uniffi.supermessage_core.SearchResultDto
 import uniffi.supermessage_core.TimelineRow
+import uniffi.supermessage_ffi.ConnectionState
 import uniffi.supermessage_ffi.FfiEvent
 import uniffi.supermessage_ffi.FfiException
 import uniffi.supermessage_ffi.LoginOptions
+import uniffi.supermessage_ffi.ReauthOutcome
 import uniffi.supermessage_ffi.collectMentions
 
 /**
@@ -219,6 +221,14 @@ class Session(
     /** The last thing worth telling the reader about, or `null`. */
     private val _failure = MutableStateFlow<String?>(null)
     val failure: StateFlow<String?> = _failure.asStateFlow()
+
+    /**
+     * The homeserver refused this OAuth session and it waits for the reader to sign in again
+     * ([beginSignInAgain]), or `null`. The phase stays `SIGNED_IN` meanwhile: nothing is signed
+     * out or deleted.
+     */
+    private val _reauth = MutableStateFlow<ReauthPrompt?>(null)
+    val reauth: StateFlow<ReauthPrompt?> = _reauth.asStateFlow()
 
     val connection = ConnectionStore()
     val rooms: RoomsStore = RoomsStore(client = client, scope = scope)
@@ -435,10 +445,88 @@ class Session(
         return link.startsWith("$scheme:")
     }
 
+    /** Whether the OAuth sign-in under way is a sign-in again ([beginSignInAgain]). */
+    private var signingInAgain = false
+
+    /**
+     * Starts signing this session in again after the homeserver refused it ([reauth]): the page
+     * for a Custom Tab to open, or `null` (with [reauth]'s problem set) when it could not start.
+     * The core keeps this device when the homeserver still has it. It ends as a first sign-in
+     * does: the activity hands the redirect to [finishOAuth].
+     */
+    suspend fun beginSignInAgain(): String? {
+        val prompt = _reauth.value ?: return null
+        _reauth.value = prompt.copy(problem = null)
+        return try {
+            val start = client.oauthReauthStart()
+            oauthScheme = start.callbackScheme
+            signingInAgain = true
+            start.url
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FfiException) {
+            _reauth.value = prompt.copy(problem = ErrorPresenter.message(e))
+            null
+        } catch (e: Exception) {
+            _reauth.value = prompt.copy(problem = "Couldn't sign in.")
+            null
+        }
+    }
+
+    /**
+     * Finishes signing in again with [link]. The core restarts the streams on the new tokens, so
+     * the stores take them as at a sign-in: the room list is seeded again rather than carried
+     * across a sequence the core restarted. A new device starts its stores afresh.
+     */
+    private suspend fun finishSignInAgain(link: String) {
+        signingInAgain = false
+        val prompt = _reauth.value ?: ReauthPrompt(keepsDevice = true)
+        pump.finish()
+        drainJob?.cancel()
+        drainJob = null
+        rooms.clear()
+        pump.reset()
+        rooms.resume()
+        try {
+            val outcome = client.oauthReauthFinish(callbackUrl = link, sink = pump)
+            if (outcome == ReauthOutcome.NEW_DEVICE) forgetOldDevice()
+            _reauth.value = ReauthPrompt.after(outcome)
+            if (outcome == ReauthOutcome.NEW_DEVICE) setUpRecoveryIfNeeded()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FfiException) {
+            val detail = (e as? FfiException.Auth)?.detail
+            _reauth.value = prompt.copy(
+                problem = when {
+                    detail != null && detail.startsWith("Sign in as") -> detail
+                    e is FfiException.Auth -> "Sign-in was not completed."
+                    else -> ErrorPresenter.message(e)
+                },
+            )
+        } catch (e: Exception) {
+            _reauth.value = prompt.copy(problem = "Couldn't sign in.")
+        } finally {
+            beginDraining()
+            load()
+        }
+    }
+
+    /** What the old device's stores were showing: a new device starts its own. */
+    private fun forgetOldDevice() {
+        timeline.clear()
+        live.clear()
+        typing.focus(null)
+        dock.clear()
+        spaces.clear()
+        avatars.clear()
+        faces.clear()
+    }
+
     /** Finishes the OAuth sign-in with the link the browser was redirected to, as [signIn] would. */
     suspend fun finishOAuth(link: String) {
         if (!isOAuthCallback(link)) return
         oauthScheme = null
+        if (signingInAgain) return finishSignInAgain(link)
         _failure.value = null
         _recoverySettled.value = false
         var handedOff = false
@@ -1362,6 +1450,7 @@ class Session(
         faces.clear()
         edits.clearAll()
         safety.clear()
+        _reauth.value = null
         setPhase(Phase.SIGNED_OUT)
     }
 
@@ -1394,15 +1483,16 @@ class Session(
      */
     private fun handle(event: FfiEvent): Unit = when (event) {
         is FfiEvent.Connection -> {
-            connection.apply(event.state)
             // The homeserver ended an OAuth session and refreshing could not bring it back
-            // (`core::auth::oauth::spawn_expiry_watch`): sign out here too, and the sign-in screen
-            // asks for a fresh sign-in.
-            if (event.state.state == "signed_out" && phase.value == Phase.SIGNED_IN) {
-                scope.launch {
-                    signOut()
-                    _failure.value = "Your session ended. Sign in again."
-                }
+            // (`core::auth::oauth::spawn_expiry_watch`). Nothing is signed out: the reader is asked
+            // to sign in again, and what is on screen stays. The prompt says why, so the bar says
+            // only that nothing is coming in.
+            val prompt = ReauthPrompt.from(event.state)
+            if (prompt != null) {
+                if (phase.value == Phase.SIGNED_IN) _reauth.value = prompt
+                connection.apply(ConnectionState(state = "offline", message = null))
+            } else {
+                connection.apply(event.state)
             }
             Unit
         }

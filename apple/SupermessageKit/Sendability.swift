@@ -33,6 +33,7 @@ extension AcknowledgementKind: @retroactive @unchecked Sendable {}
 extension ConnectionState: @retroactive @unchecked Sendable {}
 extension LoginOptions: @retroactive @unchecked Sendable {}
 extension OAuthStart: @retroactive @unchecked Sendable {}
+extension ReauthOutcome: @retroactive @unchecked Sendable {}
 extension Counterpart: @retroactive @unchecked Sendable {}
 extension CustomEventDecision: @retroactive @unchecked Sendable {}
 extension CustomEventDecisionOption: @retroactive @unchecked Sendable {}

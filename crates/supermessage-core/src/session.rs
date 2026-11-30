@@ -25,14 +25,14 @@ use matrix_sdk::{
     ruma::{
         api::client::room::create_room::v3::{Request as CreateRoomRequest, RoomPreset},
         events::{room::encryption::RoomEncryptionEventContent, InitialStateEvent},
-        EventId, RoomId, RoomOrAliasId, UserId,
+        DeviceId, EventId, OwnedUserId, RoomId, RoomOrAliasId, UserId,
     },
     Client,
 };
 use tokio::sync::{Mutex, RwLock};
 
 use super::attachments;
-use super::auth::oauth::{self, LoginOptions, OAuthAuth};
+use super::auth::oauth::{self, LoginOptions, OAuthAuth, Reauth, ReauthOutcome};
 use super::auth::password::PasswordAuth;
 use super::auth::AuthProvider;
 use super::dto::RoomRow;
@@ -47,7 +47,7 @@ use super::safety;
 use super::search::{self, SearchResultDto};
 use super::secrets::{
     generate_passphrase, SecretStore, KEY_HOMESERVER_URL, KEY_LIVE_ACTIVITY, KEY_OAUTH_SESSION,
-    KEY_PUSHER, KEY_SESSION, KEY_STORE_PASSPHRASE,
+    KEY_PUSHER, KEY_SESSION, KEY_STORE_DIR, KEY_STORE_PASSPHRASE,
 };
 use super::send_recovery;
 use super::spaces::{self, SpaceSummary};
@@ -69,6 +69,48 @@ struct PendingOAuth {
     client: Client,
     homeserver: String,
     state: matrix_sdk::authentication::oauth::CsrfToken,
+    mode: PendingMode,
+}
+
+/// What an OAuth sign-in under way is for.
+enum PendingMode {
+    /// A first sign-in ([`Session::oauth_start`]): `client` is new.
+    SignIn,
+    /// Signing the active session in again on its own device
+    /// ([`Session::oauth_reauth_start`]): `client` is the active client,
+    /// stores and all.
+    SameDevice,
+    /// Signing in again as a new device, because the homeserver removed the
+    /// old one: `client` is new, over a store of its own at `store_dir`
+    /// under the data directory, which replaces the old store only once the
+    /// sign-in is done. `user_id` is whose session is waiting.
+    NewDevice {
+        store_dir: String,
+        user_id: OwnedUserId,
+    },
+}
+
+/// The default store directory under the data directory, and the prefix of
+/// a new device's (`store-<device id>`, see [`PendingMode::NewDevice`]).
+const STORE_DIR: &str = "store";
+
+/// Whether `name` is a store directory this session made: `store`, or
+/// `store-` followed by a device id. What is read back from the secret store
+/// is checked against it, so nothing there can point the stores elsewhere.
+fn is_store_dir_name(name: &str) -> bool {
+    name == STORE_DIR
+        || name
+            .strip_prefix("store-")
+            .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// Removes a directory and everything in it, tolerating its absence.
+fn remove_dir(path: &std::path::Path) -> CoreResult<()> {
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(CoreError::Store(e.to_string())),
+    }
 }
 
 /// Holds the active account's client, if any.
@@ -90,6 +132,11 @@ pub struct Session {
     // Watches an OAuth session for the homeserver ending it
     // (`auth::oauth::spawn_expiry_watch`). Written like `ignore_watch`.
     session_watch: RwLock<Option<tokio::task::JoinHandle<()>>>,
+    // Set by that watch when the homeserver refused the session; cleared
+    // when the person signs in again, signs out, or another session
+    // replaces this one. A std mutex: it is held for a copy, never across
+    // an await, and the watch writes it from its own task.
+    reauth: Arc<std::sync::Mutex<Option<Reauth>>>,
     // Owns the running `SyncService` (see sync.rs's doc comment on
     // `SyncHandle` for why: a `SyncHandle` nobody stores stops sync the
     // moment it's dropped). `start_sync`/`stop_sync` are the only writers.
@@ -170,6 +217,7 @@ impl Session {
             client: RwLock::new(None),
             pending_oauth: Mutex::new(None),
             session_watch: RwLock::new(None),
+            reauth: Arc::new(std::sync::Mutex::new(None)),
             sync: RwLock::new(None),
             rooms: RwLock::new(None),
             focused: Arc::new(FocusedTimeline::default()),
@@ -227,6 +275,7 @@ impl Session {
         self.focused.clear_hidden_events();
         // And no turn from the last one.
         self.turns.clear();
+        self.set_reauth(None);
         let client = self.build_client(homeserver, false).await?;
         self.password.login(&client, username, password).await?;
         self.enable_crypto_lock(&client).await;
@@ -253,6 +302,9 @@ impl Session {
         self.focused.clear_sent();
         self.focused.clear_hidden_events();
         self.turns.clear();
+        // A session the homeserver refused is refused again on its first
+        // request, and the watch says so then.
+        self.set_reauth(None);
         let Some(homeserver) = self.store.get(KEY_HOMESERVER_URL)? else {
             return Ok(false);
         };
@@ -343,6 +395,7 @@ impl Session {
         // Every room's turn belongs to the account signing out; the book is
         // session-owned, so it survives the client and must be cleared here.
         self.turns.clear();
+        self.set_reauth(None);
         self.pending_oauth.lock().await.take();
         self.focused.clear_and_join().await;
         self.stop_session_watch().await;
@@ -383,6 +436,8 @@ impl Session {
         // on disk, so nothing here still has the SQLite files open.
         drop(active);
         self.remove_store()?;
+        // After the directories, which `remove_store` finds without it.
+        self.store.delete(KEY_STORE_DIR)?;
         Ok(())
     }
 
@@ -436,7 +491,7 @@ impl Session {
     /// attempt that never finished is dropped.
     pub async fn oauth_start(&self, homeserver: &str, redirect_uri: &str) -> CoreResult<String> {
         let _lifecycle = self.lifecycle.lock().await;
-        self.pending_oauth.lock().await.take();
+        self.drop_pending_oauth().await;
         let redirect =
             url::Url::parse(redirect_uri).map_err(|e| CoreError::Protocol(e.to_string()))?;
         let client = self.build_client(homeserver, true).await?;
@@ -452,6 +507,7 @@ impl Session {
             client,
             homeserver: homeserver.to_owned(),
             state: data.state,
+            mode: PendingMode::SignIn,
         });
         Ok(data.url.to_string())
     }
@@ -470,6 +526,11 @@ impl Session {
             .await
             .take()
             .ok_or(CoreError::NotReady)?;
+        if !matches!(pending.mode, PendingMode::SignIn) {
+            // A sign-in again finishes through `oauth_reauth_finish_and_start`.
+            Self::discard_pending(&self.data_dir, pending).await;
+            return Err(CoreError::NotReady);
+        }
         let url = url::Url::parse(callback_url).map_err(|e| CoreError::Protocol(e.to_string()))?;
         if let Err(e) = pending
             .client
@@ -485,6 +546,7 @@ impl Session {
         self.focused.clear_sent();
         self.focused.clear_hidden_events();
         self.turns.clear();
+        self.set_reauth(None);
         self.enable_crypto_lock(&client).await;
         self.oauth.persist(&client, self.store.as_ref()).await?;
         // A password session left from an earlier sign-in is not this one.
@@ -509,11 +571,349 @@ impl Session {
     }
 
     /// Abandons an OAuth sign-in under way: the person closed the browser.
-    /// A no-op when there is none.
+    /// A no-op when there is none. A sign-in again that was abandoned leaves
+    /// the session waiting for one, as it was.
     pub async fn oauth_abort(&self) {
-        if let Some(pending) = self.pending_oauth.lock().await.take() {
-            pending.client.oauth().abort_login(&pending.state).await;
+        self.drop_pending_oauth().await;
+    }
+
+    /// Drops the OAuth sign-in under way, if any ([`Self::discard_pending`]).
+    async fn drop_pending_oauth(&self) {
+        let pending = self.pending_oauth.lock().await.take();
+        if let Some(pending) = pending {
+            Self::discard_pending(&self.data_dir, pending).await;
         }
+    }
+
+    /// Forgets an OAuth sign-in that will not finish. A new device's client
+    /// goes with the store it was given, which nothing else uses. The
+    /// active client a same-device sign-in again holds is only told to
+    /// forget the attempt.
+    async fn discard_pending(data_dir: &std::path::Path, pending: PendingOAuth) {
+        pending.client.oauth().abort_login(&pending.state).await;
+        if let PendingMode::NewDevice { store_dir, .. } = pending.mode {
+            drop(pending.client);
+            if let Err(error) = remove_dir(&data_dir.join(&store_dir)) {
+                tracing::warn!(%error, "could not remove an abandoned new device's store");
+            }
+        }
+    }
+
+    // --- Signing in again -------------------------------------------------
+    //
+    // The homeserver can refuse an OAuth session's refresh: the refresh
+    // token expired after the server's idle limit, was revoked, was presented
+    // twice and the device removed for it, or an administrator signed the
+    // session out. The expiry watch hears it (`auth::oauth::spawn_expiry_watch`),
+    // records a [`Reauth`] and tells the host, which asks the person to sign
+    // in again instead of signing them out. Nothing local is deleted.
+    //
+    // Signing in again goes back through the homeserver's page with the
+    // client id this app registered, as the SDK documents for a refused
+    // refresh (`matrix_sdk::authentication::oauth`, "Unknown token error").
+    // When the server still holds the device, the sign-in names it (the
+    // MSC2967 device scope) and finishes on the active client: the same
+    // device, store, keys and history. When it does not, the sign-in makes a
+    // new device into a store of its own, which replaces the old one only
+    // when it is done. A password session never gets here: it has no
+    // refresh token and no watch, and behaves as it always did.
+
+    /// Whether the homeserver has refused this session and is waiting for
+    /// the person to sign in again.
+    pub fn reauth(&self) -> Option<Reauth> {
+        *self.reauth.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_reauth(&self, value: Option<Reauth>) {
+        *self.reauth.lock().unwrap_or_else(|e| e.into_inner()) = value;
+    }
+
+    /// Starts signing this OAuth session in again, returning the
+    /// homeserver's page to open; the browser comes back to `redirect_uri`
+    /// as for a first sign-in ([`Self::oauth_start`]).
+    ///
+    /// Keeps the device when the homeserver still has it ([`Reauth`]), and
+    /// otherwise prepares a new one. Registers nothing: the client id this
+    /// app registered when it first signed in is used again. Fails with
+    /// [`CoreError::NotReady`] when there is no session, and with
+    /// [`CoreError::Auth`] when the session is a password one.
+    pub async fn oauth_reauth_start(&self, redirect_uri: &str) -> CoreResult<String> {
+        let _lifecycle = self.lifecycle.lock().await;
+        self.drop_pending_oauth().await;
+        self.reopen_stores().await?;
+        let active = self.client().await.ok_or(CoreError::NotReady)?;
+        if !oauth::is_oauth(&active) {
+            return Err(CoreError::Auth(
+                "this session was not signed in through the homeserver's page".into(),
+            ));
+        }
+        let redirect =
+            url::Url::parse(redirect_uri).map_err(|e| CoreError::Protocol(e.to_string()))?;
+        let homeserver = self
+            .store
+            .get(KEY_HOMESERVER_URL)?
+            .ok_or(CoreError::NotReady)?;
+        let keeps_device = self.reauth().is_none_or(|reauth| reauth.keeps_device);
+
+        let (client, device_id, mode) = if keeps_device {
+            let device_id = active.device_id().ok_or(CoreError::NotReady)?.to_owned();
+            (active, device_id, PendingMode::SameDevice)
+        } else {
+            let client_id = active
+                .oauth()
+                .client_id()
+                .cloned()
+                .ok_or(CoreError::NotReady)?;
+            let user_id = active.user_id().ok_or(CoreError::NotReady)?.to_owned();
+            let device_id = DeviceId::new();
+            let store_dir = format!("{STORE_DIR}-{device_id}");
+            let path = self.data_dir.join(&store_dir);
+            remove_dir(&path)?;
+            let fresh = self.build_client_at(&homeserver, true, path).await?;
+            oauth::prepare(&fresh, Arc::clone(&self.store), &self.process).await?;
+            fresh.oauth().restore_registered_client(client_id);
+            (
+                fresh,
+                device_id,
+                PendingMode::NewDevice { store_dir, user_id },
+            )
+        };
+
+        let data = match client
+            .oauth()
+            .login(redirect, Some(device_id), None, None)
+            .build()
+            .await
+        {
+            Ok(data) => data,
+            Err(e) => {
+                if let PendingMode::NewDevice { store_dir, .. } = mode {
+                    drop(client);
+                    let _ = remove_dir(&self.data_dir.join(store_dir));
+                }
+                return Err(CoreError::Network(e.to_string()));
+            }
+        };
+        *self.pending_oauth.lock().await = Some(PendingOAuth {
+            client,
+            homeserver,
+            state: data.state,
+            mode,
+        });
+        Ok(data.url.to_string())
+    }
+
+    /// Finishes signing in again with the URL the browser was redirected
+    /// to, then starts this session's streams again.
+    ///
+    /// [`ReauthOutcome::KeptDevice`]: the same device, nothing else changed.
+    /// [`ReauthOutcome::NewDevice`]: the homeserver had removed the device;
+    /// this is a new one, and the old store is gone. [`ReauthOutcome::DeviceRemoved`]:
+    /// the device turned out to have been removed after all; the person is
+    /// asked once more, for a new device.
+    ///
+    /// Fails as [`Self::oauth_finish`] does, and with [`CoreError::Auth`]
+    /// when someone other than the session's owner signed in. On every
+    /// failure the session keeps waiting, its stores untouched.
+    pub async fn oauth_reauth_finish_and_start(
+        &self,
+        callback_url: &str,
+        sink: Arc<dyn EventSink>,
+    ) -> CoreResult<ReauthOutcome> {
+        let _lifecycle = self.lifecycle.lock().await;
+        let outcome = self.oauth_reauth_finish(callback_url).await?;
+        if outcome != ReauthOutcome::DeviceRemoved {
+            self.start_or_roll_back(sink).await?;
+        }
+        Ok(outcome)
+    }
+
+    /// [`Self::oauth_reauth_finish_and_start`] without starting the streams.
+    pub async fn oauth_reauth_finish(&self, callback_url: &str) -> CoreResult<ReauthOutcome> {
+        let pending = self
+            .pending_oauth
+            .lock()
+            .await
+            .take()
+            .ok_or(CoreError::NotReady)?;
+        let url = match url::Url::parse(callback_url) {
+            Ok(url) => url,
+            Err(e) => {
+                Self::discard_pending(&self.data_dir, pending).await;
+                return Err(CoreError::Protocol(e.to_string()));
+            }
+        };
+        match pending.mode {
+            PendingMode::SignIn => {
+                Self::discard_pending(&self.data_dir, pending).await;
+                Err(CoreError::NotReady)
+            }
+            PendingMode::SameDevice => {
+                self.finish_on_same_device(pending.client, pending.state, url)
+                    .await
+            }
+            PendingMode::NewDevice {
+                ref store_dir,
+                ref user_id,
+            } => {
+                let (store_dir, user_id) = (store_dir.clone(), user_id.clone());
+                self.finish_on_new_device(pending, store_dir, &user_id, url)
+                    .await
+            }
+        }
+    }
+
+    async fn finish_on_same_device(
+        &self,
+        client: Client,
+        state: matrix_sdk::authentication::oauth::CsrfToken,
+        url: url::Url,
+    ) -> CoreResult<ReauthOutcome> {
+        let user_id = client
+            .user_id()
+            .map(|id| id.to_string())
+            .unwrap_or_default();
+        // The SDK accepts the new tokens only for this session's user and
+        // device (`OAuth::load_session`), so the stores stay this device's.
+        if let Err(e) = client
+            .oauth()
+            .finish_login(matrix_sdk::utils::UrlOrQuery::Url(url))
+            .await
+        {
+            client.oauth().abort_login(&state).await;
+            if oauth::is_session_mismatch(&e) {
+                // Someone else signed in, and the SDK has put their tokens
+                // on this client before refusing them. Revoked, and the
+                // client rebuilt from the stored session, so nothing is
+                // sent as them even if revoking fails.
+                if let Err(error) = client.oauth().logout().await {
+                    tracing::warn!(%error, "could not revoke another account's sign-in");
+                }
+                drop(client);
+                let waiting = self.reauth().unwrap_or(Reauth { keeps_device: true });
+                self.reload_waiting_client(waiting).await?;
+            }
+            return Err(oauth::map_reauth_error(e, &user_id));
+        }
+
+        // The homeserver makes the device the sign-in named whether or not
+        // it still had it. Only one that kept it has its keys.
+        if oauth::device_keys_on_server(&client).await == Some(false) {
+            tracing::warn!(
+                "the homeserver no longer has this device's keys; a new device is needed"
+            );
+            // Revoking removes the empty device the sign-in just made. Its
+            // tokens are never kept: the client is rebuilt from the stored
+            // session, so this store's keys are never used under them.
+            if let Err(error) = client.oauth().logout().await {
+                tracing::warn!(%error, "could not revoke the sign-in to a removed device");
+            }
+            drop(client);
+            self.reload_waiting_client(Reauth {
+                keeps_device: false,
+            })
+            .await?;
+            return Ok(ReauthOutcome::DeviceRemoved);
+        }
+
+        self.oauth.persist(&client, self.store.as_ref()).await?;
+        self.set_reauth(None);
+        Ok(ReauthOutcome::KeptDevice)
+    }
+
+    async fn finish_on_new_device(
+        &self,
+        pending: PendingOAuth,
+        store_dir: String,
+        user_id: &UserId,
+        url: url::Url,
+    ) -> CoreResult<ReauthOutcome> {
+        let fresh = pending.client.clone();
+        if let Err(e) = fresh
+            .oauth()
+            .finish_login(matrix_sdk::utils::UrlOrQuery::Url(url))
+            .await
+        {
+            drop(fresh);
+            Self::discard_pending(&self.data_dir, pending).await;
+            return Err(oauth::map_finish_error(e));
+        }
+        if fresh.user_id() != Some(user_id) {
+            // A fresh client accepts anyone; this sign-in is for one person.
+            if let Err(error) = fresh.oauth().logout().await {
+                tracing::warn!(%error, "could not revoke another account's sign-in");
+            }
+            drop(fresh);
+            Self::discard_pending(&self.data_dir, pending).await;
+            return Err(CoreError::Auth(format!(
+                "Sign in as {user_id} to continue."
+            )));
+        }
+        drop(pending);
+
+        // The new device replaces the old one: everything that holds the old
+        // client stops, as at sign-out, and its store goes.
+        let old_store = self.store_path();
+        self.stop_session_consumers().await;
+        let old = self.client.write().await.take();
+        drop(old);
+        self.focused.clear_sent();
+        self.focused.clear_hidden_events();
+        self.turns.clear();
+        self.enable_crypto_lock(&fresh).await;
+        self.oauth.persist(&fresh, self.store.as_ref()).await?;
+        self.store.set(KEY_STORE_DIR, &store_dir)?;
+        // The old device's pusher went with it on the server.
+        self.store.delete(KEY_PUSHER)?;
+        *self.client.write().await = Some(fresh);
+        self.set_stores_closed(false);
+        if let Err(error) = remove_dir(&old_store) {
+            // Swept at sign-out (`remove_store`).
+            tracing::warn!(%error, "could not remove the removed device's store");
+        }
+        self.set_reauth(None);
+        Ok(ReauthOutcome::NewDevice)
+    }
+
+    /// Whether the sign-in under way makes a new device, for a test.
+    #[cfg(test)]
+    fn pending_mode_is_new_device(&self) -> bool {
+        self.pending_oauth
+            .try_lock()
+            .ok()
+            .and_then(|pending| {
+                pending
+                    .as_ref()
+                    .map(|p| matches!(p.mode, PendingMode::NewDevice { .. }))
+            })
+            .unwrap_or(false)
+    }
+
+    /// Rebuilds the active client from the stored session after a sign-in
+    /// again whose tokens cannot be kept, and keeps the session waiting as
+    /// `reauth`. The stored session is the refused one, so the client is
+    /// back to asking for a sign-in; the store is the same, untouched.
+    async fn reload_waiting_client(&self, reauth: Reauth) -> CoreResult<()> {
+        self.stop_session_consumers().await;
+        let old = self.client.write().await.take();
+        drop(old);
+        self.restore().await?;
+        self.set_reauth(Some(reauth));
+        Ok(())
+    }
+
+    /// Stops everything that holds the active client — the focused
+    /// timeline, every watch, the room list and sync — and waits for each,
+    /// so the client can be dropped and its store files closed. Dependency
+    /// order, as in [`Self::logout`].
+    async fn stop_session_consumers(&self) {
+        self.focused.clear_and_join().await;
+        self.stop_session_watch().await;
+        self.stop_ignore_watch().await;
+        self.stop_turn_sweep().await;
+        self.stop_send_watch().await;
+        self.stop_room_list().await;
+        self.stop_sync().await;
     }
 
     /// Starts the streams, and on failure leaves *nothing* installed rather
@@ -947,7 +1347,14 @@ impl Session {
     pub async fn start_sync(&self, sink: Arc<dyn EventSink>) -> CoreResult<()> {
         let client = self.require_client().await?;
         self.stop_sync().await;
-        let handle = sync::start(&client, sink).await?;
+        let reauth = Arc::clone(&self.reauth);
+        let refused: sync::Refused = Arc::new(move || {
+            reauth
+                .lock()
+                .map(|reauth| reauth.is_some())
+                .unwrap_or(false)
+        });
+        let handle = sync::start(&client, sink, refused).await?;
         *self.sync.write().await = Some(handle);
         Ok(())
     }
@@ -964,6 +1371,10 @@ impl Session {
     ///
     /// No session, no sync handle, and `offline` is simply true.
     pub async fn connection_state(&self) -> sync::ConnectionPayload {
+        // A refused session outranks whatever sync last said about it.
+        if let Some(reauth) = self.reauth() {
+            return sync::ConnectionPayload::signed_out(reauth.keeps_device);
+        }
         match self.sync.read().await.as_ref() {
             Some(handle) => handle.connection(),
             None => sync::ConnectionPayload::offline(),
@@ -1038,6 +1449,19 @@ impl Session {
         // what gets the *ordering between the two* right.
         self.stop_room_list().await;
         self.stop_sync().await;
+        // An OAuth session can end on the server: a refresh token that is
+        // refused, a device signed out elsewhere. The host hears it as the
+        // connection's `signed_out` state and asks the person to sign in
+        // again. Watched before sync starts, whose first request is often
+        // the one refused. A password session is left as it always was.
+        self.stop_session_watch().await;
+        if let Some(client) = self.client().await.filter(oauth::is_oauth) {
+            *self.session_watch.write().await = Some(oauth::spawn_expiry_watch(
+                &client,
+                Arc::clone(&sink),
+                Arc::clone(&self.reauth),
+            ));
+        }
         self.start_sync(Arc::clone(&sink)).await?;
         if let Err(err) = self.start_room_list(Arc::clone(&sink)).await {
             self.stop_sync().await;
@@ -1065,15 +1489,6 @@ impl Session {
             // The block list, once now and on every change. Infallible for the
             // same reason as the live view: a session that cannot stream it
             // still works, and the host can ask `blocked_users` directly.
-            // An OAuth session can end on the server: a refresh token that is
-            // refused, a device signed out elsewhere. The host hears it as the
-            // connection's `signed_out` state and asks the person to sign in
-            // again. A password session is left as it always was.
-            self.stop_session_watch().await;
-            if oauth::is_oauth(&client) {
-                *self.session_watch.write().await =
-                    Some(oauth::spawn_expiry_watch(&client, Arc::clone(&sink)));
-            }
             self.stop_ignore_watch().await;
             *self.ignore_watch.write().await = Some(safety::spawn_ignore_watch(client, sink));
         }
@@ -2320,6 +2735,18 @@ impl Session {
     /// short-lived by design, and a request answered `M_UNKNOWN_TOKEN` is
     /// refreshed and retried. A password client is built as it always was.
     async fn build_client(&self, homeserver: &str, oauth: bool) -> CoreResult<Client> {
+        self.build_client_at(homeserver, oauth, self.store_path())
+            .await
+    }
+
+    /// [`Self::build_client`] over the store at `store`: a new device's,
+    /// while the old device's store is still the active one.
+    async fn build_client_at(
+        &self,
+        homeserver: &str,
+        oauth: bool,
+        store: PathBuf,
+    ) -> CoreResult<Client> {
         // Before any TLS is constructed — see core::tls.
         tls::install_ring_provider();
         let passphrase = load_or_create_passphrase(self.store.as_ref())?;
@@ -2331,7 +2758,7 @@ impl Session {
         };
         builder
             .homeserver_url(homeserver)
-            .sqlite_store(self.store_path(), Some(&passphrase))
+            .sqlite_store(store, Some(&passphrase))
             // Multi-process, under this process's own name — see
             // [`Self::for_process`]. It is also what makes the `SyncService`
             // safe beside the extension: its encryption sync takes this lock
@@ -2396,20 +2823,34 @@ impl Session {
         recovery::reset(&client, password).await
     }
 
-    /// Where the encrypted store lives on disk.
+    /// Where the encrypted store lives on disk: `store` under the data
+    /// directory, unless an OAuth session signed in again as a new device
+    /// and its store is the one beside it ([`KEY_STORE_DIR`]).
     fn store_path(&self) -> PathBuf {
-        self.data_dir.join("store")
+        let name = self
+            .store
+            .get(KEY_STORE_DIR)
+            .ok()
+            .flatten()
+            .filter(|name| is_store_dir_name(name))
+            .unwrap_or_else(|| STORE_DIR.to_owned());
+        self.data_dir.join(name)
     }
 
-    /// Removes the encrypted store directory from disk. Tolerant of it not
-    /// existing, so logging out when nothing was ever written stays a safe
-    /// no-op.
+    /// Removes every encrypted store directory from disk: the active one and
+    /// any a new device left beside it. Tolerant of none existing, so
+    /// logging out when nothing was ever written stays a safe no-op.
     fn remove_store(&self) -> CoreResult<()> {
-        match std::fs::remove_dir_all(self.store_path()) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(CoreError::Store(e.to_string())),
+        remove_dir(&self.store_path())?;
+        let Ok(entries) = std::fs::read_dir(&self.data_dir) else {
+            return Ok(());
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_str().is_some_and(is_store_dir_name) {
+                remove_dir(&entry.path())?;
+            }
         }
+        Ok(())
     }
 }
 
@@ -2748,11 +3189,31 @@ mod tests {
             .expect(1)
             .mount()
             .await;
-        let (session, _store) = session_with_stored_oauth(&server, "oauth-401").await;
+        let (session, store) = session_with_stored_oauth(&server, "oauth-401").await;
         assert!(session.restore().await.unwrap());
+
+        let payload = refuse_and_watch(&session).await;
+
+        assert_eq!(payload.state, "signed_out");
+        // The server still has the device: signing in again keeps it.
+        assert_eq!(payload.message.as_deref(), Some("keeps_device"));
+        assert_eq!(session.reauth(), Some(Reauth { keeps_device: true }));
+        assert_eq!(
+            session.connection_state().await.message.as_deref(),
+            Some("keeps_device")
+        );
+        // Nothing was signed out: the session, its store and its client wait
+        // for the person to sign in again.
+        assert!(session.client().await.is_some());
+        assert!(oauth::has_stored_session(&store).unwrap());
+    }
+
+    /// Lets the active client's next request be refused past refreshing, and
+    /// returns what the expiry watch told the host.
+    async fn refuse_and_watch(session: &Session) -> crate::sync::ConnectionPayload {
         let client = session.client().await.unwrap();
         let sink = Arc::new(RecordingSink::default());
-        let watch = oauth::spawn_expiry_watch(&client, sink.clone());
+        let watch = oauth::spawn_expiry_watch(&client, sink.clone(), Arc::clone(&session.reauth));
 
         assert!(client.whoami().await.is_err());
         tokio::time::timeout(std::time::Duration::from_secs(5), watch)
@@ -2764,8 +3225,418 @@ mod tests {
         let [crate::event::CoreEvent::Connection(payload)] = events.as_slice() else {
             panic!("expected one connection event, got {events:?}");
         };
+        payload.clone()
+    }
+
+    #[tokio::test]
+    async fn a_device_the_refused_refresh_removed_is_asked_for_as_a_new_one() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        tls::install_ring_provider();
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server.oauth().mock_server_metadata().ok().mount().await;
+        // The request that started it: the access token had only expired...
+        server
+            .mock_who_am_i()
+            .expect_access_token("prev-access-token")
+            .error_unknown_token(true)
+            .up_to_n_times(1)
+            .mount()
+            .await;
+        // ...but the refresh token presented next had been spent already, and
+        // the server removed the device for it (tuwunel's `reuse_revoke`).
+        // Asked afresh, the token is now unknown, with no soft logout.
+        server
+            .mock_who_am_i()
+            .expect_access_token("prev-access-token")
+            .error_unknown_token(false)
+            .mount()
+            .await;
+        server
+            .oauth()
+            .mock_token()
+            .invalid_grant()
+            .expect(1)
+            .mount()
+            .await;
+        let (session, _store) = session_with_stored_oauth(&server, "oauth-removed").await;
+        assert!(session.restore().await.unwrap());
+
+        let payload = refuse_and_watch(&session).await;
+
         assert_eq!(payload.state, "signed_out");
-        assert_eq!(payload.message.as_deref(), Some("soft_logout"));
+        assert_eq!(payload.message.as_deref(), Some("new_device"));
+        assert_eq!(
+            session.reauth(),
+            Some(Reauth {
+                keeps_device: false
+            })
+        );
+    }
+
+    /// `whoami` as the stored session's user (`mock_session_meta`), which
+    /// is what the SDK checks a sign-in again against.
+    fn whoami_as(user_id: &str) -> wiremock::ResponseTemplate {
+        wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "user_id": user_id,
+            "device_id": "DEVICEID",
+        }))
+    }
+
+    /// `keys/query` listing the stored session's device with `ed25519`, or
+    /// listing nothing.
+    fn own_keys(ed25519: Option<&str>) -> wiremock::ResponseTemplate {
+        let devices = match ed25519 {
+            Some(key) => serde_json::json!({ "DEVICEID": {
+                "user_id": "@example:localhost",
+                "device_id": "DEVICEID",
+                "algorithms": ["m.olm.v1.curve25519-aes-sha2", "m.megolm.v1.aes-sha2"],
+                "keys": { "ed25519:DEVICEID": key, "curve25519:DEVICEID": "c" },
+                "signatures": {},
+            }}),
+            None => serde_json::json!({}),
+        };
+        wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "device_keys": { "@example:localhost": devices },
+            "failures": {},
+        }))
+    }
+
+    /// The query of the URL `oauth_reauth_start` returned.
+    fn query_of(url: &str) -> std::collections::HashMap<String, String> {
+        url::Url::parse(url)
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect()
+    }
+
+    /// The device the authorization URL's MSC2967 scope names.
+    fn scoped_device(query: &std::collections::HashMap<String, String>) -> String {
+        query["scope"]
+            .split(' ')
+            .find_map(|scope| scope.split_once(":device:").map(|(_, id)| id.to_owned()))
+            .expect("the sign-in must name a device")
+    }
+
+    /// A server for signing in again: the first sign-in's metadata, no
+    /// registration (the stored client id is used again), `exchanges` code
+    /// exchanges.
+    async fn reauth_server(exchanges: u64) -> matrix_sdk::test_utils::mocks::MatrixMockServer {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+
+        tls::install_ring_provider();
+        let server = MatrixMockServer::new().await;
+        server.mock_versions().ok().mount().await;
+        server.oauth().mock_server_metadata().ok().mount().await;
+        server
+            .oauth()
+            .mock_registration()
+            .ok()
+            .expect(0)
+            .mount()
+            .await;
+        server
+            .oauth()
+            .mock_token()
+            .ok()
+            .expect(exchanges)
+            .mount()
+            .await;
+        server
+    }
+
+    const REDIRECT: &str = "http://127.0.0.1:4567/";
+
+    #[tokio::test]
+    async fn signing_in_again_keeps_the_device_its_keys_and_the_registered_client() {
+        let server = reauth_server(1).await;
+        server
+            .mock_who_am_i()
+            .respond_with(whoami_as("@example:localhost"))
+            .mount()
+            .await;
+        let (session, store) = session_with_stored_oauth(&server, "reauth-same").await;
+        assert!(session.restore().await.unwrap());
+        let before = session.client().await.unwrap();
+        let key = before.encryption().ed25519_key().await.unwrap();
+        server
+            .mock_query_keys()
+            .respond_with(own_keys(Some(&key)))
+            .mount()
+            .await;
+        session.set_reauth(Some(Reauth { keeps_device: true }));
+
+        let url = session.oauth_reauth_start(REDIRECT).await.unwrap();
+
+        let query = query_of(&url);
+        assert_eq!(query["client_id"], "test_client_id");
+        assert_eq!(query["redirect_uri"], REDIRECT);
+        assert_eq!(
+            scoped_device(&query),
+            "DEVICEID",
+            "the same device is asked for"
+        );
+        assert!(!session.pending_mode_is_new_device());
+
+        let outcome = session
+            .oauth_reauth_finish(&format!("{REDIRECT}?code=c&state={}", query["state"]))
+            .await
+            .unwrap();
+
+        assert_eq!(outcome, ReauthOutcome::KeptDevice);
+        assert_eq!(session.reauth(), None);
+        let after = session.client().await.unwrap();
+        assert_eq!(after.device_id().unwrap().as_str(), "DEVICEID");
+        // The same crypto store: the same identity, so history it decrypted
+        // stays decryptable and nobody has to verify it again.
+        assert_eq!(after.encryption().ed25519_key().await, Some(key));
+        let stored: serde_json::Value =
+            serde_json::from_str(&store.get(KEY_OAUTH_SESSION).unwrap().unwrap()).unwrap();
+        assert_eq!(stored["client_id"], "test_client_id");
+        assert_eq!(stored["device_id"], "DEVICEID");
+        assert_eq!(stored["access_token"], "1234");
+        assert_eq!(stored["refresh_token"], "ZYXWV");
+        assert_eq!(store.get(KEY_STORE_DIR).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_device_found_empty_after_signing_in_again_is_dropped_and_asked_for_anew() {
+        let server = reauth_server(1).await;
+        server
+            .mock_who_am_i()
+            .respond_with(whoami_as("@example:localhost"))
+            .mount()
+            .await;
+        // The server made the device again, without the keys it had.
+        server
+            .mock_query_keys()
+            .respond_with(own_keys(None))
+            .mount()
+            .await;
+        let (session, store) = session_with_stored_oauth(&server, "reauth-empty").await;
+        assert!(session.restore().await.unwrap());
+        session.set_reauth(Some(Reauth { keeps_device: true }));
+        let url = session.oauth_reauth_start(REDIRECT).await.unwrap();
+        let state = query_of(&url)["state"].clone();
+
+        let outcome = session
+            .oauth_reauth_finish(&format!("{REDIRECT}?code=c&state={state}"))
+            .await
+            .unwrap();
+
+        assert_eq!(outcome, ReauthOutcome::DeviceRemoved);
+        assert_eq!(
+            session.reauth(),
+            Some(Reauth {
+                keeps_device: false
+            })
+        );
+        // The empty device's tokens were never kept, nor left on the client.
+        // (Revoking them is best effort, and needs an https server.)
+        let tokens = oauth::stored_tokens(&store).unwrap().unwrap();
+        assert_eq!(tokens.access_token, "prev-access-token");
+        let client = session.client().await.unwrap();
+        assert_eq!(client.access_token().as_deref(), Some("prev-access-token"));
+        assert_eq!(client.device_id().unwrap().as_str(), "DEVICEID");
+        // The next attempt makes a new device.
+        session.oauth_reauth_start(REDIRECT).await.unwrap();
+        assert!(session.pending_mode_is_new_device());
+    }
+
+    #[tokio::test]
+    async fn someone_else_signing_in_again_is_refused_and_their_tokens_dropped() {
+        let server = reauth_server(1).await;
+        server
+            .mock_who_am_i()
+            .respond_with(whoami_as("@mallory:localhost"))
+            .mount()
+            .await;
+        let (session, store) = session_with_stored_oauth(&server, "reauth-other").await;
+        assert!(session.restore().await.unwrap());
+        session.set_reauth(Some(Reauth { keeps_device: true }));
+        let url = session.oauth_reauth_start(REDIRECT).await.unwrap();
+        let state = query_of(&url)["state"].clone();
+
+        let err = session
+            .oauth_reauth_finish(&format!("{REDIRECT}?code=c&state={state}"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.kind(), "auth");
+        assert!(err.to_string().contains("@example:localhost"), "{err}");
+        assert_eq!(
+            session.reauth(),
+            Some(Reauth { keeps_device: true }),
+            "still waiting for its owner"
+        );
+        let tokens = oauth::stored_tokens(&store).unwrap().unwrap();
+        assert_eq!(tokens.access_token, "prev-access-token");
+        // The SDK put the other account's tokens on the client before it
+        // refused them; nothing may be sent with them.
+        let client = session.client().await.unwrap();
+        assert_eq!(client.access_token().as_deref(), Some("prev-access-token"));
+        assert_eq!(client.user_id().unwrap().as_str(), "@example:localhost");
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_without_the_device_makes_a_new_one_beside_the_old_store() {
+        let server = reauth_server(1).await;
+        server
+            .mock_who_am_i()
+            .respond_with(whoami_as("@example:localhost"))
+            .mount()
+            .await;
+        let (session, store) = session_with_stored_oauth(&server, "reauth-new").await;
+        assert!(session.restore().await.unwrap());
+        let old_store = session.data_dir.join(STORE_DIR);
+        assert!(old_store.exists());
+        session.set_reauth(Some(Reauth {
+            keeps_device: false,
+        }));
+
+        let url = session.oauth_reauth_start(REDIRECT).await.unwrap();
+
+        let query = query_of(&url);
+        assert_eq!(
+            query["client_id"], "test_client_id",
+            "registered once, used again"
+        );
+        let device = scoped_device(&query);
+        assert_ne!(device, "DEVICEID", "a new device is asked for");
+        let new_store = session.data_dir.join(format!("store-{device}"));
+        assert!(new_store.exists(), "the new device gets a store of its own");
+        // Until the sign-in is done, the old session is untouched.
+        assert_eq!(
+            session
+                .client()
+                .await
+                .unwrap()
+                .device_id()
+                .unwrap()
+                .as_str(),
+            "DEVICEID"
+        );
+
+        let outcome = session
+            .oauth_reauth_finish(&format!("{REDIRECT}?code=c&state={}", query["state"]))
+            .await
+            .unwrap();
+
+        assert_eq!(outcome, ReauthOutcome::NewDevice);
+        assert_eq!(session.reauth(), None);
+        let client = session.client().await.unwrap();
+        assert_eq!(client.device_id().unwrap().as_str(), device);
+        assert_eq!(client.user_id().unwrap().as_str(), "@example:localhost");
+        assert_eq!(
+            client.oauth().client_id().unwrap().as_str(),
+            "test_client_id"
+        );
+        assert_eq!(
+            store.get(KEY_STORE_DIR).unwrap(),
+            Some(format!("store-{device}"))
+        );
+        assert_eq!(session.store_path(), new_store);
+        assert!(!old_store.exists(), "the removed device's store goes");
+        let stored: serde_json::Value =
+            serde_json::from_str(&store.get(KEY_OAUTH_SESSION).unwrap().unwrap()).unwrap();
+        assert_eq!(stored["device_id"], device.as_str());
+
+        // The next launch opens the new device's store.
+        drop(client);
+        let relaunched = Session::new(session.data_dir.clone(), Box::new(store.clone()));
+        assert_eq!(relaunched.store_path(), new_store);
+        // And signing out removes every store.
+        session.logout().await.unwrap();
+        assert!(!new_store.exists());
+        assert_eq!(store.get(KEY_STORE_DIR).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn abandoning_a_new_device_removes_its_store_and_keeps_the_session_waiting() {
+        let server = reauth_server(0).await;
+        let (session, _store) = session_with_stored_oauth(&server, "reauth-abandon").await;
+        assert!(session.restore().await.unwrap());
+        session.set_reauth(Some(Reauth {
+            keeps_device: false,
+        }));
+        let url = session.oauth_reauth_start(REDIRECT).await.unwrap();
+        let new_store = session
+            .data_dir
+            .join(format!("store-{}", scoped_device(&query_of(&url))));
+        assert!(new_store.exists());
+
+        session.oauth_abort().await;
+
+        assert!(!new_store.exists());
+        assert!(session.data_dir.join(STORE_DIR).exists());
+        assert_eq!(
+            session
+                .client()
+                .await
+                .unwrap()
+                .device_id()
+                .unwrap()
+                .as_str(),
+            "DEVICEID"
+        );
+        assert_eq!(
+            session.reauth(),
+            Some(Reauth {
+                keeps_device: false
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn a_password_session_cannot_be_signed_in_again_through_oauth() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        tls::install_ring_provider();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/versions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "versions": ["r0.6.0"],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/r0/login"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "abc123",
+                "device_id": "GHTYAJCE",
+                "user_id": "@alice:localhost",
+            })))
+            .mount(&server)
+            .await;
+        let session = Session::new(
+            temp_data_dir("password-reauth"),
+            Box::new(MemoryStore::default()),
+        );
+        session
+            .login(&server.uri(), "alice", "hunter2")
+            .await
+            .unwrap();
+
+        let err = session.oauth_reauth_start(REDIRECT).await.unwrap_err();
+
+        assert_eq!(err.kind(), "auth");
+    }
+
+    #[test]
+    fn only_a_store_directory_this_session_names_is_opened() {
+        assert!(is_store_dir_name("store"));
+        assert!(is_store_dir_name("store-ABCDEFGHIJ"));
+        for name in ["store-", "store-../x", "../store", "store-a/b", "other", ""] {
+            assert!(!is_store_dir_name(name), "{name}");
+        }
+        let store = SharedStore::default();
+        store.set(KEY_STORE_DIR, "../elsewhere").unwrap();
+        let session = Session::new(PathBuf::from("/data"), Box::new(store));
+        assert_eq!(session.store_path(), PathBuf::from("/data/store"));
     }
 
     #[tokio::test]

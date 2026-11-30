@@ -1286,6 +1286,10 @@ internal open class UniffiVTableCallbackInterfaceHostSecretStore(
 
 
 
+
+
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1390,6 +1394,10 @@ internal interface UniffiLib : Library {
     fun uniffi_supermessage_ffi_fn_method_core_oauth_login_finish(`ptr`: Pointer,`callbackUrl`: RustBuffer.ByValue,`sink`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_supermessage_ffi_fn_method_core_oauth_login_start(`ptr`: Pointer,`homeserver`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_supermessage_ffi_fn_method_core_oauth_reauth_finish(`ptr`: Pointer,`callbackUrl`: RustBuffer.ByValue,`sink`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_supermessage_ffi_fn_method_core_oauth_reauth_start(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_method_core_recover_with_key(`ptr`: Pointer,`recoveryKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1973,6 +1981,10 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_oauth_login_start(
     ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_oauth_reauth_finish(
+    ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_oauth_reauth_start(
+    ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_recover_with_key(
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_recovery_state(
@@ -2424,13 +2436,19 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_supermessage_ffi_checksum_method_core_notification_for() != 31590.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_login_abort() != 19825.toShort()) {
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_login_abort() != 60697.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_login_finish() != 49098.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_login_start() != 17044.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_reauth_finish() != 41194.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_oauth_reauth_start() != 61251.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_recover_with_key() != 27628.toShort()) {
@@ -3274,7 +3292,8 @@ public interface CoreInterface {
     fun `notificationFor`(`roomId`: kotlin.String, `eventId`: kotlin.String): NotificationDto
     
     /**
-     * The person closed the browser: forget the sign-in under way.
+     * The person closed the browser: forget the sign-in under way. A sign-in
+     * again that was abandoned leaves the session waiting for one.
      */
     fun `oauthLoginAbort`()
     
@@ -3288,6 +3307,22 @@ public interface CoreInterface {
      * Register with `homeserver` and return the authorization page to open.
      */
     fun `oauthLoginStart`(`homeserver`: kotlin.String): OAuthStart
+    
+    /**
+     * Finish signing in again with the URL the browser was redirected to,
+     * and start syncing again unless the answer is
+     * [`ReauthOutcome::DeviceRemoved`].
+     */
+    fun `oauthReauthFinish`(`callbackUrl`: kotlin.String, `sink`: EventSink): ReauthOutcome
+    
+    /**
+     * The homeserver refused this session (the connection's `signed_out`
+     * state): start signing in again, with the client id this app
+     * registered, keeping this device when the homeserver still has it.
+     * The page to open and the redirect scheme, as for
+     * [`Core::oauth_login_start`].
+     */
+    fun `oauthReauthStart`(): OAuthStart
     
     /**
      * Use a recovery key on this device, to read what other devices hold.
@@ -4374,7 +4409,8 @@ open class Core: Disposable, AutoCloseable, CoreInterface {
 
     
     /**
-     * The person closed the browser: forget the sign-in under way.
+     * The person closed the browser: forget the sign-in under way. A sign-in
+     * again that was abandoned leaves the session waiting for one.
      */override fun `oauthLoginAbort`()
         = 
     callWithPointer {
@@ -4412,6 +4448,44 @@ open class Core: Disposable, AutoCloseable, CoreInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_oauth_login_start(
         it, FfiConverterString.lower(`homeserver`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Finish signing in again with the URL the browser was redirected to,
+     * and start syncing again unless the answer is
+     * [`ReauthOutcome::DeviceRemoved`].
+     */
+    @Throws(FfiException::class)override fun `oauthReauthFinish`(`callbackUrl`: kotlin.String, `sink`: EventSink): ReauthOutcome {
+            return FfiConverterTypeReauthOutcome.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_oauth_reauth_finish(
+        it, FfiConverterString.lower(`callbackUrl`),FfiConverterTypeEventSink.lower(`sink`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The homeserver refused this session (the connection's `signed_out`
+     * state): start signing in again, with the client id this app
+     * registered, keeping this device when the homeserver still has it.
+     * The page to open and the redirect scheme, as for
+     * [`Core::oauth_login_start`].
+     */
+    @Throws(FfiException::class)override fun `oauthReauthStart`(): OAuthStart {
+            return FfiConverterTypeOAuthStart.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_oauth_reauth_start(
+        it, _status)
 }
     }
     )
@@ -6531,6 +6605,51 @@ public object FfiConverterTypeFfiEvent : FfiConverterRustBuffer<FfiEvent>{
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * How signing in again ended (`core::auth::oauth::ReauthOutcome`).
+ */
+
+enum class ReauthOutcome {
+    
+    /**
+     * The same device: its keys, verification and history are as they were.
+     */
+    KEPT_DEVICE,
+    /**
+     * The homeserver had removed the device; this is a new one. Earlier
+     * encrypted messages need the recovery key.
+     */
+    NEW_DEVICE,
+    /**
+     * The device turned out to have been removed after all. Ask once more:
+     * the next sign-in makes a new device.
+     */
+    DEVICE_REMOVED;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeReauthOutcome: FfiConverterRustBuffer<ReauthOutcome> {
+    override fun read(buf: ByteBuffer) = try {
+        ReauthOutcome.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ReauthOutcome) = 4UL
+
+    override fun write(value: ReauthOutcome, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 

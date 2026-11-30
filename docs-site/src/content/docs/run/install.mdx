@@ -86,8 +86,13 @@ appears under the form. It opens the homeserver's own sign-in page: in a sign-in
 a browser tab on Android, and your default browser on the desktop, which comes back to the app
 by itself when you are done. The homeserver must allow SuperMessage's redirect addresses for its
 dynamic client registration: `dev.supermessage.ios` (iPhone), `dev.supermessage` (Android) and
-`127.0.0.1` (desktop). If the homeserver later ends that session and it cannot be refreshed, the
-app signs out and asks you to sign in again.
+`127.0.0.1` (desktop). If the homeserver later ends that session and it cannot be refreshed (it
+expired after a long time unused, was revoked, or was signed out by an administrator), the app
+does not sign you out. It asks you to **Sign in again** through the same page, and keeps your
+rooms, messages and this device's keys while it waits. When the homeserver still has the device,
+signing in again keeps it, so nothing needs verifying again. When the homeserver removed it, the
+app signs in as a new device and says so; use your recovery key there to read earlier encrypted
+messages.
 
 If sign-in fails, SuperMessage tells three causes apart: a wrong password, a homeserver it could
 not reach, and a store on this device that would not open. Each points you at a different place

@@ -143,6 +143,13 @@ public protocol OAuthSigningIn: Sendable {
     /// Finishes with the URL the web authentication session came back with.
     func oauthLoginFinish(callbackUrl: String, sink: any CoreEventSink) async throws
     func oauthLoginAbort() async
+    /// The homeserver refused this session: sign it in again with the
+    /// client id it registered, keeping this device when the homeserver
+    /// still has it. Aborted with `oauthLoginAbort`.
+    func oauthReauthStart() async throws -> OAuthStart
+    /// Finishes signing in again and restarts the streams on `sink`.
+    func oauthReauthFinish(callbackUrl: String, sink: any CoreEventSink) async throws
+        -> ReauthOutcome
 }
 
 /// A conformer without OAuth (a preview, a test double) offers password only.
@@ -157,6 +164,14 @@ extension OAuthSigningIn {
         throw CancellationError()
     }
     public func oauthLoginAbort() async {}
+    public func oauthReauthStart() async throws -> OAuthStart {
+        throw CancellationError()
+    }
+    public func oauthReauthFinish(callbackUrl: String, sink: any CoreEventSink) async throws
+        -> ReauthOutcome
+    {
+        throw CancellationError()
+    }
 }
 
 /// Everything that puts something in a room. `ComposerView`, `TimelineView`.

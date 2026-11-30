@@ -78,6 +78,9 @@
   import SpaceInvitePanel from "$lib/components/SpaceInvitePanel.svelte";
   import InvitationPanel from "$lib/components/InvitationPanel.svelte";
   import ConnectionLine from "$lib/components/ConnectionLine.svelte";
+  import ReauthBanner from "$lib/components/ReauthBanner.svelte";
+  import { reauthAfter, reauthFrom, type ReauthPrompt } from "$lib/reauth";
+  import { errorMessage } from "$lib/errorMessage";
   import RoomInfoPanel from "$lib/components/RoomInfoPanel.svelte";
   import RecoveryPanel from "$lib/components/RecoveryPanel.svelte";
   import FirstRunDemo from "$lib/components/FirstRunDemo.svelte";
@@ -1024,11 +1027,38 @@
   }
 
   // The homeserver ended an OAuth session and refreshing could not bring it
-  // back (`core::auth::oauth::spawn_expiry_watch`): sign out here too, and
-  // the sign-in screen asks for a fresh sign-in.
+  // back (`core::auth::oauth::spawn_expiry_watch`). Nothing is signed out:
+  // the person is asked to sign in again (`reauth.ts`), over what is already
+  // on screen. Held here rather than derived, so a later connection state
+  // cannot take the question away before it is answered.
+  let reauth = $state<ReauthPrompt | null>(null);
+  let signingInAgain = $state(false);
   $effect(() => {
-    if (connectionStore.state === "signed_out") void signOut();
+    const asked = reauthFrom({ state: connectionStore.state, message: connectionStore.message });
+    if (asked !== null) reauth = asked;
   });
+
+  async function signInAgain(): Promise<void> {
+    if (reauth === null || signingInAgain) return;
+    const waiting = { ...reauth, problem: null };
+    reauth = waiting;
+    signingInAgain = true;
+    try {
+      const outcome = await roomsStore.signInAgain();
+      if (outcome === "newDevice") {
+        // A new device's client: the open room, the spaces and the account
+        // belonged to the old one.
+        spacesStore.clear();
+        void spacesStore.load();
+        void accountStore.load();
+      }
+      reauth = reauthAfter(outcome);
+    } catch (err) {
+      reauth = { ...waiting, problem: errorMessage(err) };
+    } finally {
+      signingInAgain = false;
+    }
+  }
 
   // Swallows every error and always navigates to /login, so SignOutConfirm's
   // inline failure branch is unreachable in the app (by design).
@@ -1049,6 +1079,7 @@
       // The next account must not inherit this one's pending edits and replies,
       // blocked list, hidden messages or name.
       resetSessionState();
+      reauth = null;
       signingOut = false;
     }
     await goto("/login");
@@ -1078,6 +1109,14 @@
   </main>
 {:else if restored}
   <div class="flex h-dvh flex-col bg-surface" style="padding-top: var(--inset-top); padding-bottom: var(--inset-bottom);">
+    {#if reauth}
+      <ReauthBanner
+        prompt={reauth}
+        busy={signingInAgain}
+        onSignInAgain={() => void signInAgain()}
+        onSignOut={() => void signOut()}
+      />
+    {/if}
     <!--
       `relative`: the containing block an overlaying `RoomInfoPanel`
       positions against below 840px. It is the pane row, not the whole app

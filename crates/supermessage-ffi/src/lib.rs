@@ -1067,9 +1067,69 @@ impl Core {
         Ok(())
     }
 
-    /// The person closed the browser: forget the sign-in under way.
+    /// The person closed the browser: forget the sign-in under way. A sign-in
+    /// again that was abandoned leaves the session waiting for one.
     pub fn oauth_login_abort(&self) {
         self.block(self.session.oauth_abort());
+    }
+
+    /// The homeserver refused this session (the connection's `signed_out`
+    /// state): start signing in again, with the client id this app
+    /// registered, keeping this device when the homeserver still has it.
+    /// The page to open and the redirect scheme, as for
+    /// [`Core::oauth_login_start`].
+    pub fn oauth_reauth_start(&self) -> Result<OAuthStart, FfiError> {
+        use supermessage_core::auth::oauth;
+        let redirect = oauth::redirect_uri().ok_or_else(|| {
+            FfiError::from(supermessage_core::error::CoreError::Protocol(
+                "this platform has no OAuth redirect".into(),
+            ))
+        })?;
+        let url = self.block(self.session.oauth_reauth_start(redirect))?;
+        Ok(OAuthStart {
+            url,
+            callback_scheme: oauth::callback_scheme(redirect).to_owned(),
+        })
+    }
+
+    /// Finish signing in again with the URL the browser was redirected to,
+    /// and start syncing again unless the answer is
+    /// [`ReauthOutcome::DeviceRemoved`].
+    pub fn oauth_reauth_finish(
+        &self,
+        callback_url: String,
+        sink: Box<dyn EventSink>,
+    ) -> Result<ReauthOutcome, FfiError> {
+        let sink: Arc<dyn CoreSink> = Arc::new(events::HostSink(sink));
+        let outcome = self.block(
+            self.session
+                .oauth_reauth_finish_and_start(&callback_url, sink),
+        )?;
+        Ok(outcome.into())
+    }
+}
+
+/// How signing in again ended (`core::auth::oauth::ReauthOutcome`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ReauthOutcome {
+    /// The same device: its keys, verification and history are as they were.
+    KeptDevice,
+    /// The homeserver had removed the device; this is a new one. Earlier
+    /// encrypted messages need the recovery key.
+    NewDevice,
+    /// The device turned out to have been removed after all. Ask once more:
+    /// the next sign-in makes a new device.
+    DeviceRemoved,
+}
+
+impl From<supermessage_core::auth::oauth::ReauthOutcome> for ReauthOutcome {
+    fn from(outcome: supermessage_core::auth::oauth::ReauthOutcome) -> Self {
+        use supermessage_core::auth::oauth::ReauthOutcome as Core;
+        match outcome {
+            Core::KeptDevice => Self::KeptDevice,
+            Core::NewDevice => Self::NewDevice,
+            Core::DeviceRemoved => Self::DeviceRemoved,
+        }
     }
 }
 

@@ -490,9 +490,36 @@ internal fun AppRoot(
     )
 
     val accountInitial = displayInitial(accountUserId?.let { peopleLabel(listOf(it)) } ?: "Signed in")
+    val reauth by session.reauth.collectAsStateWithLifecycle()
 
     RootScaffold(
         phase = phase,
+        // The homeserver refused this session: asked to sign in again, over what is already on
+        // screen, rather than signed out. The redirect comes back to MainActivity.onNewIntent, as
+        // a first OAuth sign-in's does.
+        overlay = {
+            val prompt = reauth
+            if (phase == Session.Phase.SIGNED_IN && prompt != null) {
+                val context = LocalContext.current
+                var signingIn by remember { mutableStateOf(false) }
+                ReauthBanner(
+                    prompt = prompt,
+                    busy = signingIn,
+                    onSignInAgain = {
+                        scope.launch {
+                            signingIn = true
+                            try {
+                                session.beginSignInAgain()?.let { openCustomTab(context, it) }
+                            } finally {
+                                signingIn = false
+                            }
+                        }
+                    },
+                    onSignOut = { scope.launch { session.signOut() } },
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            }
+        },
         navigation = navigation,
         listPaneContent = { _, openDetail, openInfo ->
             // The account panel and a new room share the Extra pane with room
