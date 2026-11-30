@@ -7,6 +7,8 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+## v0.1.8 — 2026-11-30
+
 - After you enter your recovery key on a new device, the room list now shows each encrypted room's
   last message without your opening the room first. Until now a room stayed blank until it was
   opened or got a new message if the app had been closed or relaunched since sign-in. This applies
