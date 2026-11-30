@@ -61,7 +61,9 @@ use crate::commands_notify::{
     notification_clear_all, notification_delivers, notification_permission, notification_post,
     notifications_for_focused, notifications_for_roster, send_gate_decision_to, turn_card,
 };
-use crate::commands_oauth::{login_options, oauth_login, oauth_login_abort, OAuthLoginState};
+use crate::commands_oauth::{
+    login_options, oauth_login, oauth_login_abort, oauth_reauth, OAuthLoginState,
+};
 use crate::commands_session::{
     account, blocked_users, direct_room_with, ignore_user, known_people, people_label,
     report_event, report_reason_remaining, report_room, report_user, room_inviter,
@@ -427,6 +429,7 @@ pub fn run() {
             login_options,
             oauth_login,
             oauth_login_abort,
+            oauth_reauth,
             restore_session,
             logout,
             recovery_state,

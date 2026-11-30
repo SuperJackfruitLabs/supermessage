@@ -60,6 +60,8 @@ open class StubCore : CoreInterface {
     override fun oauthLoginStart(homeserver: kotlin.String): OAuthStart = throw NotImplementedError()
     override fun oauthLoginFinish(callbackUrl: kotlin.String, sink: EventSink): Unit = throw NotImplementedError()
     override fun oauthLoginAbort(): Unit = throw NotImplementedError()
+    override fun oauthReauthStart(): OAuthStart = throw NotImplementedError()
+    override fun oauthReauthFinish(callbackUrl: kotlin.String, sink: EventSink): ReauthOutcome = throw NotImplementedError()
     override fun markRoomRead(roomId: kotlin.String): Unit = throw NotImplementedError()
     override fun markRoomReadFromList(roomId: kotlin.String): kotlin.Boolean = throw NotImplementedError()
     override fun mediaAudio(eventId: kotlin.String, opusInCaf: kotlin.Boolean): PlayableAudio? = throw NotImplementedError()

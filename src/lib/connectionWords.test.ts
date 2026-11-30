@@ -10,7 +10,7 @@ describe("connectionSubtitle", () => {
   });
 
   it("says when the homeserver ended the session", () => {
-    expect(connectionSubtitle("signed_out")).toBe("Signed out");
+    expect(connectionSubtitle("signed_out")).toBe("Sign in again");
   });
 
   it("says nothing when live", () => {

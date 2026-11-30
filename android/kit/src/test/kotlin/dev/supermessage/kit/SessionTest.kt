@@ -1126,6 +1126,104 @@ class SessionTest {
         advanceUntilIdle()
     }
 
+    // --- Signing in again after the homeserver refused an OAuth session ---------------------
+
+    private fun signedOut(keepsDevice: Boolean) = FfiEvent.Connection(
+        ConnectionState(state = "signed_out", message = if (keepsDevice) "keeps_device" else "new_device"),
+    )
+
+    /**
+     * The homeserver refused the session and refreshing could not bring it back. This build signed
+     * out; now nothing is: the reader is asked to sign in again with everything left on screen.
+     */
+    @Test
+    fun `a refused OAuth session asks to sign in again instead of signing out`() = runTest {
+        val fake = FakeCore(restoreSessionResult = { true })
+        val session = sessionOf(fake, this)
+        session.start()
+        advanceUntilIdle()
+
+        session.pump.onEvent(signedOut(keepsDevice = true))
+        advanceUntilIdle()
+
+        assertEquals(Session.Phase.SIGNED_IN, session.phase.value)
+        assertEquals("nothing may be signed out", 0, fake.logoutCallCount)
+        assertEquals(ReauthPrompt(keepsDevice = true), session.reauth.value)
+        assertEquals(ConnectionStore.Connection.Offline, session.connection.state.value)
+        session.drainJob?.cancel()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `signing in again ends the prompt and the session keeps draining`() = runTest {
+        val fake = FakeCore(restoreSessionResult = { true })
+        val session = sessionOf(fake, this)
+        session.start()
+        advanceUntilIdle()
+        session.pump.onEvent(signedOut(keepsDevice = true))
+        advanceUntilIdle()
+
+        val page = session.beginSignInAgain()
+        assertEquals("https://x.example/authorize", page)
+        val link = "dev.supermessage:/oauth/callback?code=c&state=s"
+        assertTrue(session.isOAuthCallback(link))
+        session.finishOAuth(link)
+        advanceUntilIdle()
+
+        assertEquals(listOf(link), fake.reauthFinished)
+        assertNull(session.reauth.value)
+        assertEquals(Session.Phase.SIGNED_IN, session.phase.value)
+        assertEquals(0, fake.logoutCallCount)
+        // The core restarted the streams on the pump: what it says next is heard.
+        session.pump.onEvent(FfiEvent.Connection(ConnectionState(state = "live", message = null)))
+        advanceUntilIdle()
+        assertEquals(ConnectionStore.Connection.Live, session.connection.state.value)
+        session.drainJob?.cancel()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `a device found removed after signing in again asks once more for a new one`() = runTest {
+        val fake = FakeCore(restoreSessionResult = { true })
+        fake.reauthOutcome = { uniffi.supermessage_ffi.ReauthOutcome.DEVICE_REMOVED }
+        val session = sessionOf(fake, this)
+        session.start()
+        advanceUntilIdle()
+        session.pump.onEvent(signedOut(keepsDevice = true))
+        advanceUntilIdle()
+
+        session.beginSignInAgain()
+        session.finishOAuth("dev.supermessage:/oauth/callback?code=c&state=s")
+        advanceUntilIdle()
+
+        val prompt = session.reauth.value
+        assertNotNull(prompt)
+        assertFalse(prompt!!.keepsDevice)
+        assertNotNull(prompt.problem)
+        session.drainJob?.cancel()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `someone else signing in again is named and the prompt stays`() = runTest {
+        val fake = FakeCore(restoreSessionResult = { true })
+        fake.reauthOutcome = { throw FfiException.Auth("Sign in as @me:x to continue.") }
+        val session = sessionOf(fake, this)
+        session.start()
+        advanceUntilIdle()
+        session.pump.onEvent(signedOut(keepsDevice = true))
+        advanceUntilIdle()
+
+        session.beginSignInAgain()
+        session.finishOAuth("dev.supermessage:/oauth/callback?code=c&state=s")
+        advanceUntilIdle()
+
+        assertEquals(ReauthPrompt(keepsDevice = true, problem = "Sign in as @me:x to continue."), session.reauth.value)
+        assertEquals(Session.Phase.SIGNED_IN, session.phase.value)
+        session.drainJob?.cancel()
+        advanceUntilIdle()
+    }
+
     private fun sessionOf(fake: FakeCore, scope: CoroutineScope): Session =
         Session(client = CoreClient(core = fake, dispatcher = Dispatchers.Unconfined), scope = scope)
 
@@ -1224,6 +1322,18 @@ class SessionTest {
 
         override fun logout() {
             logoutCallCount += 1
+        }
+
+        /** The links signing in again was finished with. */
+        val reauthFinished = mutableListOf<String>()
+        var reauthOutcome: () -> uniffi.supermessage_ffi.ReauthOutcome = { uniffi.supermessage_ffi.ReauthOutcome.KEPT_DEVICE }
+
+        override fun oauthReauthStart() =
+            uniffi.supermessage_ffi.OAuthStart(url = "https://x.example/authorize", callbackScheme = "dev.supermessage")
+
+        override fun oauthReauthFinish(callbackUrl: String, sink: EventSink): uniffi.supermessage_ffi.ReauthOutcome {
+            reauthFinished += callbackUrl
+            return reauthOutcome()
         }
 
         override fun roomsSnapshot(): RoomsSnapshot = roomsSnapshotResult()

@@ -35,6 +35,7 @@ import {
   onRoomsDiff as defaultOnRoomsDiff,
   roomsResync as defaultRoomsResync,
   type Membership,
+  type ReauthOutcome,
   type RoomAffordance,
   type RoomIdentity,
   type RoomRow,
@@ -140,6 +141,26 @@ export function createRoomsStore(deps: RoomsStoreDeps = defaultDeps) {
   async function oauthLogin(homeserver: string): Promise<void> {
     await commands.oauthLogin(homeserver);
     sessionActive = true;
+  }
+
+  /**
+   * Signs a refused OAuth session in again. The core restarts the room list
+   * on a new sequence, so the tracker is armed for it as at a sign-in; when
+   * nothing restarted (`deviceRemoved`), or the attempt failed, the roster
+   * is seeded back from what the core still holds.
+   */
+  async function signInAgain(): Promise<ReauthOutcome> {
+    let outcome: ReauthOutcome | null = null;
+    try {
+      outcome = await commands.oauthReauth();
+      return outcome;
+    } finally {
+      if (outcome !== "keptDevice" && outcome !== "newDevice") {
+        await gapSync.seed().catch((err: unknown) => {
+          console.error("roomsStore: could not seed the roster after signing in again", err);
+        });
+      }
+    }
   }
 
   /**
@@ -349,6 +370,7 @@ export function createRoomsStore(deps: RoomsStoreDeps = defaultDeps) {
     leave,
     login,
     oauthLogin,
+    signInAgain,
     restoreSession,
     logout,
     /** Stops the room-list subscription for good (e.g. app teardown). Unused today; kept reachable rather than discarded. */

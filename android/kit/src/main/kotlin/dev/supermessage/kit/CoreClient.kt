@@ -28,6 +28,7 @@ import uniffi.supermessage_ffi.CoreInterface
 import uniffi.supermessage_ffi.EventSink
 import uniffi.supermessage_ffi.LoginOptions
 import uniffi.supermessage_ffi.OAuthStart
+import uniffi.supermessage_ffi.ReauthOutcome
 import uniffi.supermessage_ffi.RoomsSnapshot
 import uniffi.supermessage_ffi.StagedFile
 import uniffi.supermessage_ffi.TimelineSnapshot
@@ -145,6 +146,11 @@ class CoreClient(
     suspend fun oauthLoginAbort() {
         run { it.oauthLoginAbort() }
     }
+
+    suspend fun oauthReauthStart(): OAuthStart = run { it.oauthReauthStart() }
+
+    suspend fun oauthReauthFinish(callbackUrl: String, sink: EventSink): ReauthOutcome =
+        run { it.oauthReauthFinish(callbackUrl, sink) }
 
     suspend fun restoreSession(sink: EventSink): Boolean = run { it.restoreSession(sink) }
 

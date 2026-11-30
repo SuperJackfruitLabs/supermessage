@@ -110,6 +110,13 @@ struct SignedInView: View {
             }
         }
         #endif
+        // The homeserver refused this session: asked to sign in again, over
+        // what is already on screen, rather than signed out.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let prompt = session.reauth {
+                ReauthBanner(session: session, prompt: prompt)
+            }
+        }
         .sheet(isPresented: $showsAccount) {
             AccountPanel(session: session) { showsAccount = false }
                 .paletteSheet()

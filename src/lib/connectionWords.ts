@@ -18,6 +18,6 @@ export function connectionSubtitle(state: ConnectionState): string | null {
     case "live":
       return null;
     case "signed_out":
-      return "Signed out";
+      return "Sign in again";
   }
 }

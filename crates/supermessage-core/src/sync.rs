@@ -86,18 +86,22 @@ impl ConnectionPayload {
         }
     }
 
-    /// The homeserver ended this session and refreshing could not bring it
-    /// back. The host asks the person to sign in again. `message` says
-    /// whether the server called it a soft logout (`soft_logout`: the device
-    /// and its keys may sign back in) or not (`logged_out`).
-    pub fn signed_out(soft_logout: bool) -> Self {
+    /// The homeserver ended this OAuth session and refreshing could not
+    /// bring it back. The host keeps what it shows and asks the person to
+    /// sign in again (`Session::oauth_reauth_start`). `message` says what
+    /// that sign-in keeps: `keeps_device` when the server still holds this
+    /// device, so its keys and history stay as they are, and `new_device`
+    /// when the server removed it, so signing in again makes a new device
+    /// and earlier encrypted messages need the recovery key
+    /// (`auth::oauth::device_survives`).
+    pub fn signed_out(keeps_device: bool) -> Self {
         Self {
             state: "signed_out",
             message: Some(
-                if soft_logout {
-                    "soft_logout"
+                if keeps_device {
+                    "keeps_device"
                 } else {
-                    "logged_out"
+                    "new_device"
                 }
                 .to_owned(),
             ),
@@ -178,10 +182,24 @@ impl Drop for SyncHandle {
     }
 }
 
+/// Whether the homeserver has refused the session and it waits for the
+/// person to sign in again (`Session::reauth`).
+pub type Refused = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Builds a [`SyncService`] for `client`, starts it, and spawns a task that
 /// mirrors [`SyncService::state`] onto [`CONNECTION_EVENT`] for as long as
 /// the returned [`SyncHandle`] lives.
-pub async fn start(client: &Client, sink: Arc<dyn EventSink>) -> CoreResult<SyncHandle> {
+///
+/// While `refused` says the homeserver refused the session, the watcher
+/// neither restarts sync nor reports it: every attempt would only be refused
+/// again, and the host, which is asking the person to sign in again, would
+/// see the connection flicker between live and error behind the question.
+/// Signing in again starts a new sync.
+pub async fn start(
+    client: &Client,
+    sink: Arc<dyn EventSink>,
+    refused: Refused,
+) -> CoreResult<SyncHandle> {
     let service = SyncService::builder(client.clone())
         // See `ROOM_LIST_TIMELINE_LIMIT`: the SDK default of 1 makes
         // ordinary syncs unload the focused timeline out from under its
@@ -213,6 +231,9 @@ pub async fn start(client: &Client, sink: Arc<dyn EventSink>) -> CoreResult<Sync
         let mut attempt: u32 = 0;
 
         while let Some(state) = states.next().await {
+            if refused() {
+                continue;
+            }
             emit_connection_state(&watcher_sink, &state);
 
             if matches!(state, State::Running) {
@@ -235,7 +256,7 @@ pub async fn start(client: &Client, sink: Arc<dyn EventSink>) -> CoreResult<Sync
                     "sync service errored; restarting after a backoff"
                 );
                 tokio::time::sleep(delay).await;
-                if restarts_after_backoff(&watcher_paused) {
+                if restarts_after_backoff(&watcher_paused, refused.as_ref()) {
                     watcher_service.start().await;
                 }
             }
@@ -281,9 +302,10 @@ fn should_reconnect(state: &State) -> bool {
 }
 
 /// Whether a restart that waited out its backoff still happens: not once
-/// the sync was paused meanwhile ([`SyncHandle::pause`]).
-fn restarts_after_backoff(paused: &AtomicBool) -> bool {
-    !paused.load(Ordering::SeqCst)
+/// the sync was paused meanwhile ([`SyncHandle::pause`]), nor once the
+/// homeserver refused the session ([`Refused`]).
+fn restarts_after_backoff(paused: &AtomicBool, refused: &(dyn Fn() -> bool + Send + Sync)) -> bool {
+    !paused.load(Ordering::SeqCst) && !refused()
 }
 
 /// Maps an SDK sync state onto the UI's connection vocabulary.
@@ -383,11 +405,22 @@ mod reconnect_tests {
     #[test]
     fn a_paused_sync_is_not_restarted_after_its_backoff() {
         let paused = AtomicBool::new(false);
-        assert!(restarts_after_backoff(&paused));
+        let accepted = || false;
+        assert!(restarts_after_backoff(&paused, &accepted));
         paused.store(true, Ordering::SeqCst);
         assert!(
-            !restarts_after_backoff(&paused),
+            !restarts_after_backoff(&paused, &accepted),
             "an app suspended during a backoff must not start syncing again"
+        );
+    }
+
+    #[test]
+    fn a_refused_session_is_not_restarted_after_its_backoff() {
+        let paused = AtomicBool::new(false);
+        let refused = || true;
+        assert!(
+            !restarts_after_backoff(&paused, &refused),
+            "a session the homeserver refused is only refused again; it waits for a sign-in"
         );
     }
 }

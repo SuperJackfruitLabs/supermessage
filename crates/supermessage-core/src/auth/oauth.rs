@@ -270,27 +270,163 @@ pub fn map_finish_error(err: matrix_sdk::Error) -> CoreError {
     }
 }
 
-/// Watches `client` for the homeserver ending its session, and tells the
-/// host once, as the connection's `signed_out` state.
+/// The homeserver has ended an OAuth session and refreshing could not bring
+/// it back. Until the person signs in again, the client, its stores and
+/// whatever the host shows stay as they are; only talking to the homeserver
+/// has stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reauth {
+    /// Whether signing in again can take this device back
+    /// ([`device_survives`]): its keys, its verification and the history it
+    /// can decrypt. When false, signing in again makes a new device.
+    pub keeps_device: bool,
+}
+
+/// How signing in again ended (`Session::oauth_reauth_finish_and_start`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReauthOutcome {
+    /// Signed back in on the same device. Its keys and history are as they
+    /// were, and nothing else is asked.
+    KeptDevice,
+    /// The homeserver had removed this device, so this is a new one, with a
+    /// store of its own. Earlier encrypted messages need the recovery key
+    /// on it, as on any new device.
+    NewDevice,
+    /// The homeserver let the device sign in again but no longer had its
+    /// keys: it had been removed after all, and the sign-in made an empty
+    /// device under the old name. That sign-in has been revoked; one more
+    /// makes a new device ([`Reauth::keeps_device`] is now false).
+    DeviceRemoved,
+}
+
+/// Whether the device behind `client`'s refused session still exists on the
+/// homeserver, so that signing in again can take it back.
+///
+/// Asked with the access token the server refused, as it stands now, and
+/// without refreshing it: the refresh token has just been refused, and
+/// presenting it again would only be a reuse. The answer is the
+/// specification's own: `M_UNKNOWN_TOKEN` with `soft_logout: true` says the
+/// device and its keys remain and may sign in again; without it, the device
+/// is gone.
+///
+/// It is asked *after* the refused refresh because the refusal can be what
+/// removed the device. tuwunel 2.1.0 answers an access token that merely
+/// expired with `soft_logout: true` (`api/router/auth/dispatch.rs`), then
+/// removes the device when the refresh token presented next had been spent
+/// already (`reuse_revoke`) or expired under `hard_logout`
+/// (`service/users/device.rs`). The 401 the SDK reports with
+/// `SessionChange::UnknownToken` is the earlier one, from before that.
+///
+/// When it cannot tell (no network, an answer it does not recognise, the
+/// token accepted again because another process signed back in), it says
+/// the device survives: keeping the device is then tried, and
+/// [`device_keys_on_server`] catches a device that was gone after all.
+pub async fn device_survives(client: &Client) -> bool {
+    let Some(token) = client.access_token() else {
+        return false;
+    };
+    let Ok(url) = client.homeserver().join("_matrix/client/v3/account/whoami") else {
+        return true;
+    };
+    let response = match client
+        .http_client()
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::debug!(%error, "could not ask whether this device survives; trying to keep it");
+            return true;
+        }
+    };
+    if response.status().is_success() {
+        return true;
+    }
+    let body = response.bytes().await.unwrap_or_default();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    if answer["errcode"] != "M_UNKNOWN_TOKEN" {
+        return true;
+    }
+    answer["soft_logout"].as_bool().unwrap_or(false)
+}
+
+/// Whether the homeserver holds this device's identity keys: `Some(true)`
+/// when it lists `client`'s device with the ed25519 key this store holds,
+/// `Some(false)` when it does not, `None` when it could not be asked.
+///
+/// After signing in again on the same device id, this is what tells a device
+/// that was kept from one that was removed and made again empty: a homeserver
+/// makes the device a sign-in names whether or not it existed (tuwunel 2.1.0
+/// `create_device`), and only one that kept it still has its keys. This
+/// store's keys were uploaded once and are never uploaded again, so an empty
+/// device under the old id would never be readable by anyone.
+pub async fn device_keys_on_server(client: &Client) -> Option<bool> {
+    use matrix_sdk::ruma::api::client::keys::get_keys;
+    use matrix_sdk::ruma::{DeviceKeyAlgorithm, DeviceKeyId};
+
+    let (Some(user_id), Some(device_id)) = (client.user_id(), client.device_id()) else {
+        return Some(false);
+    };
+    let ours = client.encryption().ed25519_key().await?;
+    let mut request = get_keys::v3::Request::new();
+    request
+        .device_keys
+        .insert(user_id.to_owned(), vec![device_id.to_owned()]);
+    let response = match client.send(request).await {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(%error, "could not ask the homeserver for this device's keys");
+            return None;
+        }
+    };
+    let Some(listed) = response
+        .device_keys
+        .get(user_id)
+        .and_then(|devices| devices.get(device_id))
+    else {
+        return Some(false);
+    };
+    let Ok(keys) = listed.deserialize() else {
+        return Some(false);
+    };
+    let key_id = DeviceKeyId::from_parts(DeviceKeyAlgorithm::Ed25519, device_id);
+    Some(keys.keys.get(&key_id).is_some_and(|key| *key == ours))
+}
+
+/// Watches `client` for the homeserver ending its session, records it in
+/// `reauth`, and tells the host once, as the connection's `signed_out`
+/// state.
 ///
 /// An access token the server no longer accepts is refreshed by the SDK
 /// first (the client is built with `handle_refresh_tokens`). This hears only
 /// what refreshing could not fix: a refresh token the server refused, or a
 /// device signed out elsewhere. A refresh that failed for want of a network
 /// says nothing here, because the session is still good.
+///
+/// Nothing is signed out or deleted: the host asks the person to sign in
+/// again, and the session's stores wait for that. Whether that sign-in can
+/// keep this device is asked first ([`device_survives`]).
 pub fn spawn_expiry_watch(
     client: &Client,
     sink: Arc<dyn crate::event::EventSink>,
+    reauth: Arc<std::sync::Mutex<Option<Reauth>>>,
 ) -> tokio::task::JoinHandle<()> {
     use tokio::sync::broadcast::error::RecvError;
 
     let mut changes = client.subscribe_to_session_changes();
+    let client = client.clone();
     tokio::spawn(async move {
         loop {
             match changes.recv().await {
-                Ok(SessionChange::UnknownToken(data)) => {
+                Ok(SessionChange::UnknownToken(_)) => {
+                    let keeps_device = device_survives(&client).await;
+                    *reauth.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(Reauth { keeps_device });
                     sink.emit(crate::event::CoreEvent::Connection(
-                        crate::sync::ConnectionPayload::signed_out(data.soft_logout),
+                        crate::sync::ConnectionPayload::signed_out(keeps_device),
                     ));
                     break;
                 }
@@ -299,6 +435,25 @@ pub fn spawn_expiry_watch(
             }
         }
     })
+}
+
+/// What a failed sign-in again tells the person. As [`map_finish_error`],
+/// except that signing in as someone else is said as such: the session
+/// waiting is one person's, and another's cannot take it over.
+pub fn map_reauth_error(err: matrix_sdk::Error, user_id: &str) -> CoreError {
+    use matrix_sdk::authentication::oauth::OAuthError;
+    match &err {
+        matrix_sdk::Error::OAuth(e) if matches!(**e, OAuthError::SessionMismatch) => {
+            CoreError::Auth(format!("Sign in as {user_id} to continue."))
+        }
+        _ => map_finish_error(err),
+    }
+}
+
+/// Whether `err` is a sign-in as someone other than the session waiting.
+pub fn is_session_mismatch(err: &matrix_sdk::Error) -> bool {
+    use matrix_sdk::authentication::oauth::OAuthError;
+    matches!(err, matrix_sdk::Error::OAuth(e) if matches!(**e, OAuthError::SessionMismatch))
 }
 
 /// Signs in, restores and signs out with OAuth 2.0.

@@ -809,7 +809,8 @@ public protocol CoreProtocol : AnyObject {
     func notificationFor(roomId: String, eventId: String) throws  -> NotificationDto
     
     /**
-     * The person closed the browser: forget the sign-in under way.
+     * The person closed the browser: forget the sign-in under way. A sign-in
+     * again that was abandoned leaves the session waiting for one.
      */
     func oauthLoginAbort() 
     
@@ -823,6 +824,22 @@ public protocol CoreProtocol : AnyObject {
      * Register with `homeserver` and return the authorization page to open.
      */
     func oauthLoginStart(homeserver: String) throws  -> OAuthStart
+    
+    /**
+     * Finish signing in again with the URL the browser was redirected to,
+     * and start syncing again unless the answer is
+     * [`ReauthOutcome::DeviceRemoved`].
+     */
+    func oauthReauthFinish(callbackUrl: String, sink: EventSink) throws  -> ReauthOutcome
+    
+    /**
+     * The homeserver refused this session (the connection's `signed_out`
+     * state): start signing in again, with the client id this app
+     * registered, keeping this device when the homeserver still has it.
+     * The page to open and the redirect scheme, as for
+     * [`Core::oauth_login_start`].
+     */
+    func oauthReauthStart() throws  -> OAuthStart
     
     /**
      * Use a recovery key on this device, to read what other devices hold.
@@ -1756,7 +1773,8 @@ open func notificationFor(roomId: String, eventId: String)throws  -> Notificatio
 }
     
     /**
-     * The person closed the browser: forget the sign-in under way.
+     * The person closed the browser: forget the sign-in under way. A sign-in
+     * again that was abandoned leaves the session waiting for one.
      */
 open func oauthLoginAbort() {try! rustCall() {
     uniffi_supermessage_ffi_fn_method_core_oauth_login_abort(self.uniffiClonePointer(),$0
@@ -1783,6 +1801,34 @@ open func oauthLoginStart(homeserver: String)throws  -> OAuthStart {
     return try  FfiConverterTypeOAuthStart.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_supermessage_ffi_fn_method_core_oauth_login_start(self.uniffiClonePointer(),
         FfiConverterString.lower(homeserver),$0
+    )
+})
+}
+    
+    /**
+     * Finish signing in again with the URL the browser was redirected to,
+     * and start syncing again unless the answer is
+     * [`ReauthOutcome::DeviceRemoved`].
+     */
+open func oauthReauthFinish(callbackUrl: String, sink: EventSink)throws  -> ReauthOutcome {
+    return try  FfiConverterTypeReauthOutcome.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_supermessage_ffi_fn_method_core_oauth_reauth_finish(self.uniffiClonePointer(),
+        FfiConverterString.lower(callbackUrl),
+        FfiConverterCallbackInterfaceEventSink.lower(sink),$0
+    )
+})
+}
+    
+    /**
+     * The homeserver refused this session (the connection's `signed_out`
+     * state): start signing in again, with the client id this app
+     * registered, keeping this device when the homeserver still has it.
+     * The page to open and the redirect scheme, as for
+     * [`Core::oauth_login_start`].
+     */
+open func oauthReauthStart()throws  -> OAuthStart {
+    return try  FfiConverterTypeOAuthStart.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_supermessage_ffi_fn_method_core_oauth_reauth_start(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -3846,6 +3892,91 @@ public func FfiConverterTypeFfiEvent_lower(_ value: FfiEvent) -> RustBuffer {
 
 
 extension FfiEvent: Equatable, Hashable {}
+
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * How signing in again ended (`core::auth::oauth::ReauthOutcome`).
+ */
+
+public enum ReauthOutcome {
+    
+    /**
+     * The same device: its keys, verification and history are as they were.
+     */
+    case keptDevice
+    /**
+     * The homeserver had removed the device; this is a new one. Earlier
+     * encrypted messages need the recovery key.
+     */
+    case newDevice
+    /**
+     * The device turned out to have been removed after all. Ask once more:
+     * the next sign-in makes a new device.
+     */
+    case deviceRemoved
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReauthOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = ReauthOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReauthOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .keptDevice
+        
+        case 2: return .newDevice
+        
+        case 3: return .deviceRemoved
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ReauthOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .keptDevice:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .newDevice:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .deviceRemoved:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReauthOutcome_lift(_ buf: RustBuffer) throws -> ReauthOutcome {
+    return try FfiConverterTypeReauthOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReauthOutcome_lower(_ value: ReauthOutcome) -> RustBuffer {
+    return FfiConverterTypeReauthOutcome.lower(value)
+}
+
+
+
+extension ReauthOutcome: Equatable, Hashable {}
 
 
 
@@ -6883,13 +7014,19 @@ private var initializationResult: InitializationResult = {
     if (uniffi_supermessage_ffi_checksum_method_core_notification_for() != 31590) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_supermessage_ffi_checksum_method_core_oauth_login_abort() != 19825) {
+    if (uniffi_supermessage_ffi_checksum_method_core_oauth_login_abort() != 60697) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_oauth_login_finish() != 49098) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_oauth_login_start() != 17044) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_method_core_oauth_reauth_finish() != 41194) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_method_core_oauth_reauth_start() != 61251) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_recover_with_key() != 27628) {
