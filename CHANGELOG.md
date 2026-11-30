@@ -14,15 +14,15 @@ to v0.1.2 predate this file.
     and shares or saves any of them.
   - Android hands it to the app that opens its type, or offers the share sheet when none does.
     Only a picture, a video, audio, a PDF or plain text is handed on as what it is: anything
-    else goes as plain bytes, so a sender cannot make a tap open a web page, import a contact,
-    install a certificate or install an app. The file's name decides its type before what the
+    else, an SVG included, goes as plain bytes, so a sender cannot make a tap open a web page,
+    import a contact, install a certificate or install an app. The file's name decides its type before what the
     sender declares.
   - The long press is still the message menu, and a second tap while a large file downloads is
     ignored.
   - The file is downloaded and decrypted into the app's cache the first time it is opened, kept
     there for the next time, and deleted at sign-out. iOS also deletes it at a start that finds
-    no account; Android at every start. A file that finishes downloading after a sign-out is
-    deleted, not opened.
+    no account; Android at every start. A file that finishes downloading after a sign-out is not
+    opened; iOS deletes it then, and Android at its next start.
   - A file name is cut to 200 bytes, keeping its extension, and loses any marks that would
     reorder how it reads.
 

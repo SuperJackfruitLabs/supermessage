@@ -14,6 +14,7 @@ class ReceivedFilesTest {
         mapOf(
             "pdf" to "application/pdf", "png" to "image/png", "mp4" to "video/mp4",
             "txt" to "text/plain", "html" to "text/html", "apk" to APK, "vcf" to "text/x-vcard",
+            "svg" to "image/svg+xml",
         )[ext]
     }
 
@@ -37,6 +38,13 @@ class ReceivedFilesTest {
         assertEquals(OCTET_STREAM, viewerType("text/html", "notes", byExtension))
         assertEquals(OCTET_STREAM, viewerType("text/x-vcard", "card.vcf", byExtension))
         assertEquals(OCTET_STREAM, viewerType("application/x-pkcs12", "cert", byExtension))
+    }
+
+    /** An SVG is a picture that can carry script, and a browser opens it. */
+    @Test
+    fun `an svg is plain bytes`() {
+        assertEquals(OCTET_STREAM, viewerType(null, "chart.svg", byExtension))
+        assertEquals(OCTET_STREAM, viewerType("image/svg+xml", "chart", byExtension))
     }
 
     @Test

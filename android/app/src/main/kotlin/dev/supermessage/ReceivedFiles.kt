@@ -37,7 +37,9 @@ private val PLAIN_TYPE = Regex("^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$")
  * certificate the installer would trust, or a package.
  */
 private fun viewable(type: String): Boolean =
-    type.startsWith("image/") || type.startsWith("video/") || type.startsWith("audio/") ||
+    // An SVG is a picture that can carry script, and a browser opens it.
+    (type.startsWith("image/") && type != "image/svg+xml") ||
+        type.startsWith("video/") || type.startsWith("audio/") ||
         type == "application/pdf" || type == "text/plain"
 
 /**

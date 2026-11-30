@@ -944,14 +944,14 @@ struct TimelineList: UIViewRepresentable {
         /// gone before the preview asked it anything.
         private var preview: FilePreview?
 
-        /// Open a picture's or a file's whole file in QuickLook, which zooms
-        /// a picture, plays a video, reads a PDF or a log, and shares or saves
-        /// any of them from its own button.
         /// The file being fetched, while it is. A large file takes a while
         /// and a reader taps again: that tap is ignored rather than fetching
         /// the file twice and stacking a second preview on the first.
         private var opening: String?
 
+        /// Open a picture's or a file's whole file in QuickLook, which zooms
+        /// a picture, plays a video, reads a PDF or a log, and shares or saves
+        /// any of them from its own button.
         fileprivate func openMedia(_ row: TimelineRow) {
             guard let eventId = row.item.eventId, let view = list, opening == nil else { return }
             opening = eventId
