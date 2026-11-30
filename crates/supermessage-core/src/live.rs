@@ -29,10 +29,12 @@ use std::sync::Mutex;
 
 use matrix_sdk::event_handler::{Ctx, EventHandlerHandle};
 use matrix_sdk::ruma::events::macros::EventContent;
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::ruma::api::client::state::get_state_event_for_key;
+use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::events::room::member::{MembershipState, RoomMemberEventContent};
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::{RoomId, UserId};
@@ -358,18 +360,46 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// an agent streaming several deltas a second and for a stranger repeating a
 /// forged one alike.
 #[derive(Default)]
-struct Writers(Mutex<HashMap<(String, String), (bool, Instant)>>);
+struct Writers {
+    answers: Mutex<HashMap<(String, String), (bool, Instant)>>,
+    /// When each homeserver lookup in the last minute was made.
+    lookups: Mutex<VecDeque<Instant>>,
+}
+
+/// Homeserver lookups allowed per minute, across all rooms and senders. A
+/// sender on another server can make up user ids without end, and each new
+/// one would otherwise be a lookup holding up the sync loop. Past the cap a
+/// sender the store cannot vouch for is refused, unremembered, so the next
+/// delta asks again once the minute has moved on.
+const LOOKUPS_PER_MINUTE: usize = 30;
 
 impl Writers {
+    /// Whether one more homeserver lookup fits in the last minute, counting
+    /// it when it does.
+    fn may_ask(&self, now: Instant) -> bool {
+        let mut lookups = self.lookups.lock().unwrap_or_else(|e| e.into_inner());
+        while lookups
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= Duration::from_secs(60))
+        {
+            lookups.pop_front();
+        }
+        if lookups.len() >= LOOKUPS_PER_MINUTE {
+            return false;
+        }
+        lookups.push_back(now);
+        true
+    }
+
     fn cached(&self, room_id: &str, sender: &str, now: Instant) -> Option<bool> {
-        let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let map = self.answers.lock().unwrap_or_else(|e| e.into_inner());
         let (allowed, at) = *map.get(&(room_id.to_string(), sender.to_string()))?;
         let keep = if allowed { ALLOWED_FOR } else { REFUSED_FOR };
         (now.saturating_duration_since(at) < keep).then_some(allowed)
     }
 
     fn remember(&self, room_id: &str, sender: &str, allowed: bool, now: Instant) {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.answers.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= WRITERS_KEPT {
             map.clear();
         }
@@ -405,39 +435,52 @@ async fn may_write(client: &Client, writers: &Writers, room_id: &str, sender: &U
     if let Some(allowed) = writers.cached(room_id.as_str(), sender.as_str(), now) {
         return allowed;
     }
-    let stored = if room.are_members_synced() {
+    let allowed = if room.are_members_synced() {
+        // The whole list is here: a sender missing from it is not a member.
         room.get_member_no_sync(sender)
             .await
             .ok()
             .flatten()
-            .map(|member| *member.membership() == MembershipState::Join)
+            .is_some_and(|member| *member.membership() == MembershipState::Join)
     } else {
-        None
-    };
-    let allowed = match stored {
-        Some(allowed) => allowed,
-        None => joined_on_the_homeserver(client, &room_id, sender).await,
+        if !writers.may_ask(now) {
+            return false;
+        }
+        match joined_on_the_homeserver(client, &room_id, sender).await {
+            Some(allowed) => allowed,
+            // No answer is not a refusal: remembering it would keep a real
+            // agent's card dark until it ran out.
+            None => return false,
+        }
     };
     writers.remember(room_id.as_str(), sender.as_str(), allowed, now);
     allowed
 }
 
-/// Asks the homeserver for `sender`'s member event in `room_id`. Anything
-/// but a `join` — no event, an error, a timeout — is a refusal.
-async fn joined_on_the_homeserver(client: &Client, room_id: &RoomId, sender: &UserId) -> bool {
+/// Asks the homeserver for `sender`'s member event in `room_id`: `Some(true)`
+/// for a `join`, `Some(false)` for any other membership or none at all (a
+/// 404), and `None` when there was no answer — an error, a timeout.
+async fn joined_on_the_homeserver(
+    client: &Client,
+    room_id: &RoomId,
+    sender: &UserId,
+) -> Option<bool> {
     let request = get_state_event_for_key::v3::Request::new(
         room_id.to_owned(),
         StateEventType::RoomMember,
         sender.to_string(),
     );
     let config = RequestConfig::new().timeout(LOOKUP_TIMEOUT).disable_retry();
-    let Ok(response) = client.send(request).with_request_config(config).await else {
-        return false;
-    };
-    response
-        .into_content()
-        .deserialize_as_unchecked::<RoomMemberEventContent>()
-        .is_ok_and(|content| content.membership == MembershipState::Join)
+    match client.send(request).with_request_config(config).await {
+        Ok(response) => Some(
+            response
+                .into_content()
+                .deserialize_as_unchecked::<RoomMemberEventContent>()
+                .is_ok_and(|content| content.membership == MembershipState::Join),
+        ),
+        Err(e) if e.client_api_error_kind() == Some(&ErrorKind::NotFound) => Some(false),
+        Err(_) => None,
+    }
 }
 
 /// Listen for live turn text and forward it to the webview.
@@ -1219,6 +1262,67 @@ mod sender_tests {
         send(&server, &client, forged).await;
         send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
         assert_eq!(shown.rooms(), vec![ROOM.to_string()]);
+    }
+
+    /// A failed lookup is not an answer: the agent's next delta asks again
+    /// rather than staying dark for a minute.
+    ///
+    /// Mutation seen failing: remembering a failed lookup as a refusal.
+    #[tokio::test]
+    async fn a_failed_lookup_is_not_remembered() {
+        let server = MatrixMockServer::new().await;
+        Mock::given(method("GET"))
+            .and(path_regex("/state/m\\.room\\.member/"))
+            .respond_with(ResponseTemplate::new(502))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(server.server())
+            .await;
+        serve_membership(&server, AGENT, Some("join"), 1).await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
+        send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
+        assert!(shown.rooms().is_empty(), "no answer, no card");
+        send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
+        assert_eq!(shown.rooms(), vec![ROOM.to_string()]);
+    }
+
+    /// A complete member list without the sender is already the answer.
+    ///
+    /// Mutation seen failing: asking the homeserver whenever the store has no
+    /// member event for the sender.
+    #[tokio::test]
+    async fn a_complete_store_refuses_a_stranger_without_asking() {
+        let server = MatrixMockServer::new().await;
+        serve_membership(&server, STRANGER, Some("join"), 0).await;
+        let f = EventFactory::new().room(room());
+        server
+            .mock_get_members()
+            .ok(vec![f.member(&user(AGENT)).into_raw()])
+            .mount()
+            .await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
+        client
+            .get_room(room())
+            .unwrap()
+            .sync_members()
+            .await
+            .unwrap();
+        send(&server, &client, delta(KINDS[0], STRANGER, ROOM)).await;
+        assert!(shown.rooms().is_empty());
+    }
+
+    /// A sender on another server can make up user ids without end, and each
+    /// would be one lookup holding up the sync loop. So lookups are capped
+    /// per minute across all rooms and senders.
+    #[test]
+    fn lookups_are_capped_per_minute() {
+        let writers = Writers::default();
+        let now = std::time::Instant::now();
+        for _ in 0..LOOKUPS_PER_MINUTE {
+            assert!(writers.may_ask(now));
+        }
+        assert!(!writers.may_ask(now), "the cap holds");
+        assert!(writers.may_ask(now + Duration::from_secs(60)), "and lifts");
     }
 
     /// Who was refused or allowed is remembered for a while, not for good: a
