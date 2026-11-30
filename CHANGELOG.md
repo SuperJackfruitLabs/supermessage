@@ -7,6 +7,11 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- An agent's live answer, reasoning and tool rows are now shown only when they come from a member
+  of that room. Until now anyone on the homeserver could send them to your devices and have them
+  drawn in any of your rooms as if the agent were writing. This applies on iOS, Android and
+  desktop.
+
 ## v0.1.9 — 2026-11-30
 
 - On iOS, Settings → Account says "Linked as @you:server" when your Matrix account is already

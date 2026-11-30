@@ -29,7 +29,9 @@ use std::sync::Mutex;
 
 use matrix_sdk::event_handler::{Ctx, EventHandlerHandle};
 use matrix_sdk::ruma::events::macros::EventContent;
-use matrix_sdk::Client;
+use matrix_sdk::ruma::events::room::member::MembershipState;
+use matrix_sdk::ruma::{RoomId, UserId};
+use matrix_sdk::{Client, RoomState};
 use serde::{Deserialize, Serialize};
 
 /// One delta of a turn in progress, as AgentPod sends it.
@@ -332,6 +334,36 @@ fn deliver(
     sink.emit(raw);
 }
 
+/// Whether `sender` may write `room_id`'s live turn.
+///
+/// A to-device event names its room in its own content, and any Matrix user
+/// can send one to any device, so the room it names proves nothing. A delta is
+/// believed only when the room is one we are joined to and its sender is a
+/// joined member of it. Checked before anything else reads the delta, so a
+/// refused one cannot move the room's sequence either.
+///
+/// Sliding sync loads members lazily, so a sender the local store has not seen
+/// is looked up on the homeserver. The SDK fetches a room's members once and
+/// reads its store after that, so a stranger repeating deltas costs at most one
+/// request per room.
+async fn may_write(client: &Client, room_id: &str, sender: &UserId) -> bool {
+    let Ok(room_id) = RoomId::parse(room_id) else {
+        return false;
+    };
+    let Some(room) = client.get_room(&room_id) else {
+        return false;
+    };
+    if room.state() != RoomState::Joined {
+        return false;
+    }
+    let member = match room.get_member_no_sync(sender).await {
+        Ok(Some(member)) => Some(member),
+        Ok(None) => room.get_member(sender).await.ok().flatten(),
+        Err(_) => None,
+    };
+    member.is_some_and(|member| *member.membership() == MembershipState::Join)
+}
+
 /// Listen for live turn text and forward it to the webview.
 ///
 /// Registered against the client, so it dies with the session — a logout
@@ -354,9 +386,13 @@ pub fn listen(
 
     client.add_event_handler(
         |ev: StreamDeltaToDeviceEvent,
+         client: Client,
          sink: Ctx<Arc<dyn EventSink>>,
          feed: Ctx<TurnFeed>,
          state: Ctx<std::sync::Arc<LiveState>>| async move {
+            if !may_write(&client, &ev.content.room_id, &ev.sender).await {
+                return;
+            }
             let content = ev.content;
             if !state.accept(
                 &content.room_id,
@@ -393,9 +429,13 @@ pub fn listen(
 
     client.add_event_handler(
         |ev: ThoughtDeltaToDeviceEvent,
+         client: Client,
          sink: Ctx<Arc<dyn EventSink>>,
          feed: Ctx<TurnFeed>,
          state: Ctx<std::sync::Arc<ThoughtState>>| async move {
+            if !may_write(&client, &ev.content.room_id, &ev.sender).await {
+                return;
+            }
             let content = ev.content;
             if !state.accept(
                 &content.room_id,
@@ -444,8 +484,12 @@ pub fn listen(
     // refuses as stale is not forwarded at all.
     client.add_event_handler(
         |ev: ToolUpdateToDeviceEvent,
+         client: Client,
          sink: Ctx<Arc<dyn EventSink>>,
          feed: Ctx<TurnFeed>| async move {
+            if !may_write(&client, &ev.content.room_id, &ev.sender).await {
+                return;
+            }
             let payload = ToolPayload::from_wire(ev.content);
             let input = TurnInput::Tool {
                 step: TurnStep::from_payload(&payload),
@@ -818,5 +862,187 @@ mod deliver_tests {
         );
         let summary = book.snapshot("!r:x").unwrap().summary;
         assert_eq!(summary.agent_id.as_deref(), Some("@quill:x"));
+    }
+}
+
+/// Who may write a room's live turn.
+///
+/// A to-device event names its room in its content, and any Matrix user can
+/// send one to any device. So a delta is only believed when its sender is a
+/// joined member of the room it names, and that room is one we are in.
+#[cfg(test)]
+mod sender_tests {
+    use std::sync::Mutex as StdMutex;
+
+    use matrix_sdk::ruma::events::room::member::MembershipState;
+    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_test::{event_factory::EventFactory, JoinedRoomBuilder};
+    use serde_json::json;
+
+    use super::*;
+
+    /// The rooms whose live text, reasoning or tool rows reached the host.
+    #[derive(Default)]
+    struct Shown(StdMutex<Vec<String>>);
+
+    impl EventSink for Shown {
+        fn emit(&self, event: CoreEvent) {
+            let room = match event {
+                CoreEvent::Live(p) | CoreEvent::Thought(p) => p.room_id,
+                CoreEvent::Tool(p) => p.room_id,
+                _ => return,
+            };
+            self.0.lock().unwrap().push(room);
+        }
+    }
+
+    const ROOM: &str = "!agent:example.org";
+    const AGENT: &str = "@agent_quill:example.org";
+    const STRANGER: &str = "@mallory:example.org";
+
+    fn delta(kind: &str, sender: &str, room: &str) -> serde_json::Value {
+        let content = match kind {
+            "dev.agentpod.tool.update" => json!({
+                "room_id": room, "session_id": "s1", "seq": 1,
+                "tool_call_id": "t1", "title": "Read", "kind": null,
+                "status": "in_progress", "locations": [],
+            }),
+            _ => json!({
+                "room_id": room, "session_id": "s1", "seq": 1,
+                "text": "hello", "done": false,
+            }),
+        };
+        json!({ "type": kind, "sender": sender, "content": content })
+    }
+
+    const KINDS: [&str; 3] = [
+        "dev.agentpod.stream.delta",
+        "dev.agentpod.thought.delta",
+        "dev.agentpod.tool.update",
+    ];
+
+    /// A client in `ROOM`, whose local store knows `members` as joined, and
+    /// whose homeserver answers `/members` with `fetched`.
+    async fn client_in_room(
+        server: &MatrixMockServer,
+        members: &[&str],
+        fetched: &[(&str, MembershipState)],
+    ) -> (Client, Arc<Shown>) {
+        let client = server.client_builder().build().await;
+        let room = room_id!("!agent:example.org");
+        let f = EventFactory::new().room(room);
+        let fetched = fetched
+            .iter()
+            .map(|(user, state)| {
+                f.member(&matrix_sdk::ruma::UserId::parse(*user).unwrap())
+                    .membership(state.clone())
+                    .into_raw()
+            })
+            .collect();
+        server.mock_get_members().ok(fetched).mount().await;
+        server
+            .mock_sync()
+            .ok_and_run(&client, |builder| {
+                let mut joined = JoinedRoomBuilder::new(room);
+                for member in members {
+                    joined = joined.add_state_event(
+                        f.member(&matrix_sdk::ruma::UserId::parse(*member).unwrap()),
+                    );
+                }
+                builder.add_joined_room(joined);
+            })
+            .await;
+        let shown = Arc::new(Shown::default());
+        let sink: Arc<dyn EventSink> = shown.clone();
+        listen(&client, sink, Arc::new(TurnBook::default()));
+        (client, shown)
+    }
+
+    async fn send(server: &MatrixMockServer, client: &Client, event: serde_json::Value) {
+        server
+            .mock_sync()
+            .ok_and_run(client, |builder| {
+                builder.add_to_device_event(event);
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_joined_member_writes_the_live_turn() {
+        for kind in KINDS {
+            let server = MatrixMockServer::new().await;
+            let (client, shown) = client_in_room(&server, &[AGENT], &[]).await;
+            send(&server, &client, delta(kind, AGENT, ROOM)).await;
+            assert_eq!(*shown.0.lock().unwrap(), vec![ROOM.to_string()], "{kind}");
+        }
+    }
+
+    /// Mutation seen failing: dropping the check from any one handler fails
+    /// that handler's kind here.
+    #[tokio::test]
+    async fn a_sender_outside_the_room_is_not_shown() {
+        for kind in KINDS {
+            let server = MatrixMockServer::new().await;
+            let (client, shown) =
+                client_in_room(&server, &[AGENT], &[(AGENT, MembershipState::Join)]).await;
+            send(&server, &client, delta(kind, STRANGER, ROOM)).await;
+            assert!(shown.0.lock().unwrap().is_empty(), "{kind}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_room_we_are_not_in_is_not_shown() {
+        for kind in KINDS {
+            let server = MatrixMockServer::new().await;
+            let (client, shown) = client_in_room(&server, &[AGENT], &[]).await;
+            send(
+                &server,
+                &client,
+                delta(kind, AGENT, "!elsewhere:example.org"),
+            )
+            .await;
+            assert!(shown.0.lock().unwrap().is_empty(), "{kind}");
+        }
+    }
+
+    /// A member who has left can no longer write: the store's `leave` is
+    /// believed rather than looked up again.
+    #[tokio::test]
+    async fn a_member_who_left_is_not_shown() {
+        let server = MatrixMockServer::new().await;
+        let (client, shown) =
+            client_in_room(&server, &[], &[(AGENT, MembershipState::Leave)]).await;
+        send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
+        assert!(shown.0.lock().unwrap().is_empty());
+    }
+
+    /// Sliding sync loads members lazily, so a writer the local store has
+    /// not seen yet is looked up on the homeserver rather than refused.
+    ///
+    /// Mutation seen failing: reading the local store only refuses it.
+    #[tokio::test]
+    async fn a_member_the_store_has_not_loaded_is_looked_up() {
+        let server = MatrixMockServer::new().await;
+        let (client, shown) = client_in_room(&server, &[], &[(AGENT, MembershipState::Join)]).await;
+        send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
+        assert_eq!(*shown.0.lock().unwrap(), vec![ROOM.to_string()]);
+    }
+
+    /// A refused delta must not move the room's sequence either: a stranger
+    /// sending `seq: 99` would otherwise make the agent's real deltas look
+    /// stale.
+    ///
+    /// Mutation seen failing: checking the sender after `LiveState::accept`.
+    #[tokio::test]
+    async fn a_refused_delta_does_not_make_the_real_one_stale() {
+        let server = MatrixMockServer::new().await;
+        let (client, shown) =
+            client_in_room(&server, &[AGENT], &[(AGENT, MembershipState::Join)]).await;
+        let mut forged = delta(KINDS[0], STRANGER, ROOM);
+        forged["content"]["seq"] = json!(99);
+        send(&server, &client, forged).await;
+        send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
+        assert_eq!(*shown.0.lock().unwrap(), vec![ROOM.to_string()]);
     }
 }

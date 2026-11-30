@@ -30,6 +30,14 @@ Each carries `room_id`, `session_id` and a monotonic `seq`. A new turn restarts
 at `seq: 1`, which is what distinguishes a fresh answer from more of the last
 one.
 
+**Who may send one.** The `room_id` is the sender's own claim, and any Matrix
+user can send a to-device event to any device. So an event is read only when
+the room it names is one this account has joined and its sender is a joined
+member of that room; anything else is dropped before its `seq` is looked at.
+AgentPod sends as the room's agent, so its deltas pass. A sender the local store
+has not loaded yet (sliding sync loads members lazily) is looked up once on the
+homeserver.
+
 **Nothing here is room history.** To-device messages are not stored on the
 homeserver, are not paginated, and are not visible to any other client or to
 this one after a restart. That is the correct design for a stream of partial
