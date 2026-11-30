@@ -939,9 +939,6 @@ struct TimelineList: UIViewRepresentable {
             session.edits.start(row, in: roomId)
         }
 
-        /// Ask before deleting. A redaction is permanent and public, which is
-        /// exactly the shape of action that should not happen on one tap of a
-        /// menu the reader opened by long-pressing.
         /// QuickLook's data source, kept here: `QLPreviewController` holds
         /// its `dataSource` weakly, so one made inside `openMedia` would be
         /// gone before the preview asked it anything.
@@ -950,9 +947,16 @@ struct TimelineList: UIViewRepresentable {
         /// Open a picture's or a file's whole file in QuickLook, which zooms
         /// a picture, plays a video, reads a PDF or a log, and shares or saves
         /// any of them from its own button.
+        /// The file being fetched, while it is. A large file takes a while
+        /// and a reader taps again: that tap is ignored rather than fetching
+        /// the file twice and stacking a second preview on the first.
+        private var opening: String?
+
         fileprivate func openMedia(_ row: TimelineRow) {
-            guard let eventId = row.item.eventId, let view = list else { return }
+            guard let eventId = row.item.eventId, let view = list, opening == nil else { return }
+            opening = eventId
             Task {
+                defer { self.opening = nil }
                 guard let url = await self.session.files.url(for: eventId) else {
                     let alert = UIAlertController(
                         title: "Couldn’t open this file",
@@ -970,6 +974,9 @@ struct TimelineList: UIViewRepresentable {
             }
         }
 
+        /// Ask before deleting. A redaction is permanent and public, which is
+        /// exactly the shape of action that should not happen on one tap of a
+        /// menu the reader opened by long-pressing.
         fileprivate func confirmDelete(_ row: TimelineRow) {
             guard let roomId = timeline.roomId, let view = list else { return }
             let sheet = UIAlertController(

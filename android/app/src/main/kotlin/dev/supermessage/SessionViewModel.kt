@@ -13,6 +13,7 @@ import dev.supermessage.kit.stores.HiddenEventStorage
 import dev.supermessage.kit.stores.InMemoryHiddenEvents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import uniffi.supermessage_ffi.CoreInterface
 
 /**
@@ -98,7 +99,17 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
         AppCore.coordinator = notifications
         // Received files are decrypted copies: the next account on this
         // device must not be able to open the last one's (ReceivedFiles.kt).
-        session.onSignedOut { receivedFilesFolder(app).deleteRecursively() }
+        // Emptied at sign-out, and at every start, which also catches a
+        // sign-out the app was killed in the middle of. A cache, so a file
+        // opened again is simply fetched again.
+        val clearReceived = {
+            viewModelScope.launch(Dispatchers.IO) { receivedFilesFolder(app).deleteRecursively() }
+        }
+        clearReceived()
+        session.onSignedOut {
+            receivedFilesFence.signedOut()
+            clearReceived()
+        }
     }
 
     private var feed: NotificationFeed? = null

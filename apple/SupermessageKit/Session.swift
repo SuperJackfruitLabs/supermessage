@@ -170,7 +170,10 @@ public final class Session {
                 phase = restored ? .signedIn : .signedOut
                 // Nothing restored means no account is signed in; whatever this
                 // device remembered about one must not reach the next.
-                if !restored { safety.clearAll() }
+                if !restored {
+                    safety.clearAll()
+                    files.clear()
+                }
                 if restored {
                     await bindSafety(adoptLegacy: true)
                     beginDraining()
@@ -183,7 +186,10 @@ public final class Session {
                 }
                 streamsDeferred = restored
                 phase = restored ? .signedIn : .signedOut
-                if !restored { safety.clearAll() }
+                if !restored {
+                    safety.clearAll()
+                    files.clear()
+                }
                 if restored { await bindSafety(adoptLegacy: true) }
                 // The reader opened the app while the restore ran: the
                 // foreground's `scenePhaseChanged` found no session to start
@@ -196,6 +202,9 @@ public final class Session {
             // simply be nothing stored. Either way the answer is the login
             // screen, and saying more than that would be guessing.
             phase = .signedOut
+            // No account, so no account's files (a sign-out the app was
+            // killed in the middle of left them).
+            files.clear()
             return false
         }
     }

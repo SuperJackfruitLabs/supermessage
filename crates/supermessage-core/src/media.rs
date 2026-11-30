@@ -251,17 +251,47 @@ pub struct MediaFile {
     pub size: u64,
 }
 
+/// The longest name [`safe_filename`] gives, in bytes. File systems refuse
+/// more than 255, and the partial file written beside it needs no more room.
+pub(crate) const MAX_NAME_BYTES: usize = 200;
+
 /// A sender's file name made safe to use as one path component: only what
 /// follows the last `/` or `\\`, trimmed, and `download` when nothing usable
 /// is left. A name is not a path, and the sender controls this string.
 pub fn safe_filename(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
-    let base: String = base.chars().filter(|c| !c.is_control()).collect();
+    // Controls, and the marks that reorder how text reads: a right-to-left
+    // override shows `x\u{202E}fdp.apk` as `xkpa.pdf`.
+    let base: String = base
+        .chars()
+        .filter(|c| !c.is_control() && !is_bidi_control(*c))
+        .collect();
     if base.is_empty() || base == "." || base == ".." {
-        "download".to_string()
-    } else {
-        base
+        return "download".to_string();
     }
+    shorten(&base, MAX_NAME_BYTES)
+}
+
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `name` cut to at most `max` bytes on a character boundary, keeping a short
+/// extension so the file still opens as what it is.
+fn shorten(name: &str, max: usize) -> String {
+    if name.len() <= max {
+        return name.to_string();
+    }
+    let extension = name
+        .rfind('.')
+        .map(|dot| &name[dot..])
+        .filter(|ext| ext.len() <= 16 && ext.len() < name.len());
+    let room = max - extension.map_or(0, str::len);
+    let mut end = room;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{}", &name[..end], extension.unwrap_or(""))
 }
 
 /// Puts a message's whole file in `dir` and returns where it is, for a host
@@ -427,6 +457,36 @@ mod store_tests {
 
     async fn bytes(b: &'static [u8]) -> CoreResult<Vec<u8>> {
         Ok(b.to_vec())
+    }
+
+    #[test]
+    fn a_name_is_its_last_component_without_controls() {
+        assert_eq!(safe_filename("../../etc/passwd"), "passwd");
+        assert_eq!(safe_filename("C:\\Users\\x\\report.pdf"), "report.pdf");
+        assert_eq!(safe_filename("a\u{0}b\nc.txt"), "abc.txt");
+        assert_eq!(safe_filename(".."), "download");
+        assert_eq!(safe_filename("dir/.."), "download");
+        assert_eq!(safe_filename("   "), "download");
+    }
+
+    /// A right-to-left override shows `x\u{202E}fdp.apk` as `xkpa.pdf`.
+    #[test]
+    fn a_name_cannot_reorder_how_it_reads() {
+        assert_eq!(safe_filename("x\u{202E}fdp.apk"), "xfdp.apk");
+        assert_eq!(safe_filename("a\u{2066}b\u{2069}.txt"), "ab.txt");
+    }
+
+    /// File systems refuse a name over 255 bytes, and a long name in a
+    /// multi-byte script reaches that well before 255 characters.
+    #[test]
+    fn a_long_name_is_cut_and_keeps_its_extension() {
+        let long = format!("{}.pdf", "報".repeat(100));
+        let safe = safe_filename(&long);
+        assert!(safe.len() <= MAX_NAME_BYTES, "{} bytes", safe.len());
+        assert!(safe.ends_with(".pdf"));
+        assert!(safe.starts_with('報'));
+        let no_extension = "x".repeat(400);
+        assert_eq!(safe_filename(&no_extension).len(), MAX_NAME_BYTES);
     }
 
     #[tokio::test]

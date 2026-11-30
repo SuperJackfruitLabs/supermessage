@@ -52,6 +52,31 @@ struct MediaFilesTests {
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
+    /// Signs out while the file downloads: the core writes it after the
+    /// folder was cleared, so the store must not open it, and removes it.
+    struct ClearsWhileFetching: MediaFileFetching {
+        final class Box: @unchecked Sendable { var files: MediaFiles? }
+        let box: Box
+        let folder: URL
+        func mediaFile(eventId: String, cacheDir: String) async throws -> MediaFile? {
+            await MainActor.run { box.files?.clear() }
+            let path = folder.appendingPathComponent("late.txt")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: path)
+            return MediaFile(path: path.path, filename: "late.txt", mimetype: nil, size: 1)
+        }
+    }
+
+    @Test("a file that lands after a sign-out is not opened, and is removed")
+    func lateFileIsDropped() async {
+        let folder = scratch()
+        let box = ClearsWhileFetching.Box()
+        let files = MediaFiles(client: ClearsWhileFetching(box: box, folder: folder), folder: folder)
+        box.files = files
+        #expect(await files.url(for: "$e:x") == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("late.txt").path))
+    }
+
     @Test("the default folder is in Caches, which is never backed up")
     func defaultFolderIsInCaches() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

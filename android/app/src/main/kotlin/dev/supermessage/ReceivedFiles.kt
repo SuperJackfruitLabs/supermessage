@@ -29,25 +29,53 @@ internal fun receivedFilesFolder(context: Context): File = File(context.cacheDir
 internal fun receivedFilesAuthority(context: Context): String = "${context.packageName}.files"
 
 private const val OCTET_STREAM = "application/octet-stream"
-private const val PACKAGE_ARCHIVE = "application/vnd.android.package-archive"
 private val PLAIN_TYPE = Regex("^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$")
+
+/**
+ * The types a received file may be handed on as: ones a viewer shows. Not a
+ * page a browser would run, a contact card the importer would add, a
+ * certificate the installer would trust, or a package.
+ */
+private fun viewable(type: String): Boolean =
+    type.startsWith("image/") || type.startsWith("video/") || type.startsWith("audio/") ||
+        type == "application/pdf" || type == "text/plain"
 
 /**
  * The type a received file is handed to another app as.
  *
- * The sender's declared type when it is a plain `type/subtype`, else the
- * file name's extension ([byExtension]), else plain bytes. Never a package
- * archive, whatever the sender says or the name ends with: a tap on a message
- * must not be a way to put the package installer in front of the reader.
+ * The sender chooses both the name and the declared type. The name is what
+ * the row shows, so its extension's type comes first; the declared type is
+ * used only when the name has none. Either way it must be [viewable], or the
+ * file goes as plain bytes, which no handler acts on. A name ending `.apk`
+ * is plain bytes whatever is declared.
  */
 internal fun viewerType(declared: String?, filename: String, byExtension: (String) -> String?): String {
     val extension = filename.substringAfterLast('.', "").lowercase()
     if (extension == "apk") return OCTET_STREAM
-    val type = declared?.trim()?.lowercase()?.takeIf(PLAIN_TYPE::matches)
-        ?: extension.takeIf { it.isNotEmpty() }?.let(byExtension)
-        ?: OCTET_STREAM
-    return if (type == PACKAGE_ARCHIVE) OCTET_STREAM else type
+    val named = extension.takeIf { it.isNotEmpty() }?.let(byExtension)?.lowercase()
+    val claimed = declared?.trim()?.lowercase()?.takeIf(PLAIN_TYPE::matches)
+    val type = named ?: claimed ?: return OCTET_STREAM
+    return if (viewable(type)) type else OCTET_STREAM
 }
+
+/**
+ * Sign-outs, counted, so a file that finishes downloading after one is not
+ * opened: it belongs to the account that has gone.
+ */
+internal class SignOutFence {
+    private val count = java.util.concurrent.atomic.AtomicLong()
+
+    fun ticket(): Long = count.get()
+
+    fun holds(ticket: Long): Boolean = count.get() == ticket
+
+    fun signedOut() {
+        count.incrementAndGet()
+    }
+}
+
+/** The app's one fence, marked by the sign-out hook in [SessionViewModel]. */
+internal val receivedFilesFence = SignOutFence()
 
 /**
  * Fetch the message's file and offer it to the app that opens its type; when
@@ -55,7 +83,12 @@ internal fun viewerType(declared: String?, filename: String, byExtension: (Strin
  * says so rather than doing nothing.
  */
 internal suspend fun openReceivedFile(context: Context, session: Session, eventId: String) {
+    val ticket = receivedFilesFence.ticket()
     val file = session.receivedFile(eventId, receivedFilesFolder(context))
+    if (file != null && !receivedFilesFence.holds(ticket)) {
+        File(file.path).delete()
+        return
+    }
     if (file == null) {
         Toast.makeText(context, "Couldn’t open this file. Try again in a moment.", Toast.LENGTH_SHORT).show()
         return
