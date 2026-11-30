@@ -41,7 +41,8 @@ is the room's agent is not settled here. The local store is believed only when
 it holds the room's whole member list, and then a sender missing from it is
 refused without asking. Otherwise the homeserver is asked for that one sender's
 member event; a definite answer is kept for five minutes (one minute for a
-refusal), a failed lookup is not kept, and lookups are capped at 30 a minute.
+refusal), a failed lookup is not kept, and lookups are capped at 30 a minute;
+past the cap the store's word is taken for that one delta.
 A member who leaves can still draw a live card until that answer runs out.
 
 **Nothing here is room history.** To-device messages are not stored on the

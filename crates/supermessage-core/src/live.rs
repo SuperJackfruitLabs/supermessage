@@ -368,9 +368,10 @@ struct Writers {
 
 /// Homeserver lookups allowed per minute, across all rooms and senders. A
 /// sender on another server can make up user ids without end, and each new
-/// one would otherwise be a lookup holding up the sync loop. Past the cap a
-/// sender the store cannot vouch for is refused, unremembered, so the next
-/// delta asks again once the minute has moved on.
+/// one would otherwise be a lookup holding up the sync loop. Past the cap the
+/// store's word is taken for that delta, unremembered: a sender it holds as
+/// joined is shown, anyone else refused, and the next delta asks again once
+/// the minute has moved on.
 const LOOKUPS_PER_MINUTE: usize = 30;
 
 impl Writers {
@@ -444,7 +445,15 @@ async fn may_write(client: &Client, writers: &Writers, room_id: &str, sender: &U
             .is_some_and(|member| *member.membership() == MembershipState::Join)
     } else {
         if !writers.may_ask(now) {
-            return false;
+            // Past the cap, the store's word for this one delta, unremembered:
+            // strangers using up the lookups must not silence the agent, and
+            // a stale `join` here lasts only until the minute moves on.
+            return room
+                .get_member_no_sync(sender)
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|member| *member.membership() == MembershipState::Join);
         }
         match joined_on_the_homeserver(client, &room_id, sender).await {
             Some(allowed) => allowed,
@@ -1309,6 +1318,33 @@ mod sender_tests {
             .unwrap();
         send(&server, &client, delta(KINDS[0], STRANGER, ROOM)).await;
         assert!(shown.rooms().is_empty());
+    }
+
+    /// Strangers using up the lookup cap must not silence the agent: past
+    /// the cap, a sender the store holds as joined is believed for that delta.
+    ///
+    /// Mutation seen failing: refusing every sender once the cap is hit.
+    #[tokio::test]
+    async fn strangers_using_up_the_cap_do_not_silence_the_agent() {
+        let server = MatrixMockServer::new().await;
+        serve_membership(&server, AGENT, Some("join"), 0).await;
+        Mock::given(method("GET"))
+            .and(path_regex("/state/m\\.room\\.member/"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(json!({ "errcode": "M_NOT_FOUND", "error": "not found" })),
+            )
+            .expect(LOOKUPS_PER_MINUTE as u64)
+            .mount(server.server())
+            .await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
+        for n in 0..LOOKUPS_PER_MINUTE {
+            let stranger = format!("@stranger{n}:elsewhere.org");
+            send(&server, &client, delta(KINDS[0], &stranger, ROOM)).await;
+        }
+        assert!(shown.rooms().is_empty());
+        send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
+        assert_eq!(shown.rooms(), vec![ROOM.to_string()]);
     }
 
     /// A sender on another server can make up user ids without end, and each
