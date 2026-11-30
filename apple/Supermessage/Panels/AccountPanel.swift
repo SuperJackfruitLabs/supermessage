@@ -121,16 +121,26 @@ struct AccountPanel: View {
                     // homeserver outside the suite has nothing to offer here.
                     if linkOrigin != nil {
                         Section {
-                            Button {
-                                Task { await linkAccount() }
-                            } label: {
-                                Label("Link to your Super Jackfruit account", systemImage: "link")
+                            if case let .alreadyLinked(mxid) = link {
+                                // Already linked (Accounts said so just now):
+                                // nothing to offer, only the fact.
+                                Label("Linked as \(mxid)", systemImage: "checkmark.circle")
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            } else {
+                                Button {
+                                    Task { await linkAccount() }
+                                } label: {
+                                    Label("Link to your Super Jackfruit account", systemImage: "link")
+                                }
+                                .disabled(link == .working)
                             }
-                            .disabled(link == .working)
                         } header: {
                             Text("Super Jackfruit account")
                         } footer: {
                             switch link {
+                            case .alreadyLinked:
+                                Text("Approvals from chat act as you.")
                             case .idle, .working:
                                 Text("Lets you approve requests from chat as yourself. You sign in to your Super Jackfruit account next.")
                             case let .linked(mxid):
@@ -210,6 +220,12 @@ struct AccountPanel: View {
                 account = await session.account()
                 if blocked == nil { blocked = await session.blockedUsers() }
                 linkOrigin = await session.accountLinkOrigin(accountsURL: accountsURL)
+                // Asked every time the screen opens and kept nowhere. Any doubt
+                // is "not linked", which leaves the button as it always was.
+                if linkOrigin != nil, link == .idle, let userId = account?.userId,
+                   await session.accountLinked(accountsURL: accountsURL), link == .idle {
+                    link = .alreadyLinked(userId)
+                }
             }
             .sensoryFeedback(.success, trigger: unblocked)
             .confirmationDialog(
@@ -278,6 +294,8 @@ struct AccountPanel: View {
 /// Where linking to the person's Super Jackfruit account has got to.
 private enum LinkState: Equatable {
     case idle, working
+    /// Linked before this screen opened, as Accounts says.
+    case alreadyLinked(String)
     case linked(String)
     case failed(String)
 }

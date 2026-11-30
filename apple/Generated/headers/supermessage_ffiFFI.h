@@ -337,6 +337,11 @@ RustBuffer uniffi_supermessage_ffi_fn_method_core_account_link_origin(void*_Nonn
 RustBuffer uniffi_supermessage_ffi_fn_method_core_account_link_url(void*_Nonnull ptr, RustBuffer accounts_url, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_ACCOUNT_LINKED
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_ACCOUNT_LINKED
+int8_t uniffi_supermessage_ffi_fn_method_core_account_linked(void*_Nonnull ptr, RustBuffer accounts_url, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_ACKNOWLEDGEMENT
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_ACKNOWLEDGEMENT
 RustBuffer uniffi_supermessage_ffi_fn_method_core_acknowledgement(void*_Nonnull ptr, RustBuffer room_id, RustBuffer addressee, RustBuffer agent_ids, RustBuffer typing_agents, int8_t turn_in_progress, RustCallStatus *_Nonnull out_status
@@ -1865,6 +1870,12 @@ uint16_t uniffi_supermessage_ffi_checksum_method_core_account_link_origin(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_ACCOUNT_LINK_URL
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_ACCOUNT_LINK_URL
 uint16_t uniffi_supermessage_ffi_checksum_method_core_account_link_url(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_ACCOUNT_LINKED
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_ACCOUNT_LINKED
+uint16_t uniffi_supermessage_ffi_checksum_method_core_account_linked(void
     
 );
 #endif

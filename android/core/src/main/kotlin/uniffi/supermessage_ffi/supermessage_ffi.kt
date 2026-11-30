@@ -1284,6 +1284,8 @@ internal open class UniffiVTableCallbackInterfaceHostSecretStore(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1321,6 +1323,8 @@ internal interface UniffiLib : Library {
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_method_core_account_link_url(`ptr`: Pointer,`accountsUrl`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    fun uniffi_supermessage_ffi_fn_method_core_account_linked(`ptr`: Pointer,`accountsUrl`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Byte
     fun uniffi_supermessage_ffi_fn_method_core_acknowledgement(`ptr`: Pointer,`roomId`: RustBuffer.ByValue,`addressee`: RustBuffer.ByValue,`agentIds`: RustBuffer.ByValue,`typingAgents`: RustBuffer.ByValue,`turnInProgress`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_method_core_agent_avatar(`ptr`: Pointer,`roomId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1901,6 +1905,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_account_link_url(
     ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_account_linked(
+    ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_acknowledgement(
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_agent_avatar(
@@ -2323,6 +2329,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_account_link_url() != 44474.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_account_linked() != 34279.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_acknowledgement() != 40306.toShort()) {
@@ -3042,6 +3051,13 @@ public interface CoreInterface {
      * fresh OpenID token for this account in its fragment. Never log it.
      */
     fun `accountLinkUrl`(`accountsUrl`: kotlin.String?): kotlin.String
+    
+    /**
+     * Whether this account is already linked to its Super Jackfruit account.
+     * `false` when there is nothing to link to and whenever Accounts cannot
+     * say; then show the link button as before.
+     */
+    fun `accountLinked`(`accountsUrl`: kotlin.String?): kotlin.Boolean
     
     /**
      * What the dock above the composer says, from the core's own rows and its
@@ -3801,6 +3817,24 @@ open class Core: Disposable, AutoCloseable, CoreInterface {
     callWithPointer {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_account_link_url(
+        it, FfiConverterOptionalString.lower(`accountsUrl`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Whether this account is already linked to its Super Jackfruit account.
+     * `false` when there is nothing to link to and whenever Accounts cannot
+     * say; then show the link button as before.
+     */
+    @Throws(FfiException::class)override fun `accountLinked`(`accountsUrl`: kotlin.String?): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_account_linked(
         it, FfiConverterOptionalString.lower(`accountsUrl`),_status)
 }
     }

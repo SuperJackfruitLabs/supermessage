@@ -984,6 +984,13 @@ impl Core {
         Ok(self.block(self.session.account_link_origin(accounts_url.as_deref()))?)
     }
 
+    /// Whether this account is already linked to its Super Jackfruit account.
+    /// `false` when there is nothing to link to and whenever Accounts cannot
+    /// say; then show the link button as before.
+    pub fn account_linked(&self, accounts_url: Option<String>) -> Result<bool, FfiError> {
+        Ok(self.block(self.session.account_linked(accounts_url.as_deref()))?)
+    }
+
     /// The Accounts page to open in a web authentication session, with a
     /// fresh OpenID token for this account in its fragment. Never log it.
     pub fn account_link_url(&self, accounts_url: Option<String>) -> Result<String, FfiError> {

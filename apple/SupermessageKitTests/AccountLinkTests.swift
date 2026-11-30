@@ -27,6 +27,7 @@ struct AccountLinkTests {
     func defaultSeam() async throws {
         struct Nothing: AccountLinking {}
         #expect(try await Nothing().accountLinkOrigin(accountsUrl: nil) == nil)
+        #expect(try await Nothing().accountLinked(accountsUrl: nil) == false)
         await #expect(throws: (any Error).self) { try await Nothing().accountLinkUrl(accountsUrl: nil) }
     }
 }

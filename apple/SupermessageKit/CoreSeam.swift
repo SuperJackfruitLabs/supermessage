@@ -318,6 +318,9 @@ public protocol AccountLinking: Sendable {
     func accountLinkOrigin(accountsUrl: String?) async throws -> String?
     /// The Accounts page with a fresh OpenID token in its fragment.
     func accountLinkUrl(accountsUrl: String?) async throws -> String
+    /// Whether Accounts already has this account linked; `false` when it
+    /// cannot say.
+    func accountLinked(accountsUrl: String?) async throws -> Bool
 }
 
 /// A conformer without linking (a preview, a test double) has nothing to
@@ -325,6 +328,7 @@ public protocol AccountLinking: Sendable {
 extension AccountLinking {
     public func accountLinkOrigin(accountsUrl: String?) async throws -> String? { nil }
     public func accountLinkUrl(accountsUrl: String?) async throws -> String { throw CancellationError() }
+    public func accountLinked(accountsUrl: String?) async throws -> Bool { false }
 }
 
 // MARK: - The composition Session takes

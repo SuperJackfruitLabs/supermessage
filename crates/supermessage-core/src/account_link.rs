@@ -5,8 +5,9 @@
 //! link their own Matrix id with two proofs: their own signed-in Accounts
 //! session, and an OpenID token their homeserver mints for this account
 //! (`POST /_matrix/client/v3/user/{userId}/openid/request_token`), which
-//! Accounts hands back to that homeserver to learn whose it is. No suite
-//! service is in the path, so nothing here talks to one.
+//! Accounts hands back to that homeserver to learn whose it is. No other
+//! suite service is in the path: the only one this talks to is Accounts
+//! itself, to ask whether the link already exists.
 //!
 //! The core mints the token and builds the page address; the host only opens
 //! that address in a web authentication session and hands back the callback.
@@ -14,6 +15,13 @@
 //! server, and it is never logged, persisted, or put in a notification or an
 //! error: [`LinkToken`]'s `Debug` prints no token, and a failure from the
 //! homeserver is reported without its body.
+//!
+//! **Already linked?** The host asks [`is_linked`] before it offers the button:
+//! the core mints a second token and posts it to Accounts' read-only
+//! `link-status` route (the body, never the URL), which answers whether this
+//! account's own Matrix id is linked and nothing about the person. Any doubt —
+//! no answer, a refusal, an answer about another id — reads as "not linked",
+//! so the host falls back to the button it always showed. Nothing is cached.
 //!
 //! **Standalone.** With no Accounts address for this account's homeserver —
 //! neither a known one nor one the person set — there is nothing to link to,
@@ -29,6 +37,13 @@ use crate::error::{CoreError, CoreResult};
 
 /// The page on Accounts that takes the token.
 pub const LINK_PATH: &str = "/link/matrix";
+/// Accounts' read-only route that says whether a token's own Matrix id is linked.
+pub const STATUS_PATH: &str = "/api/matrix/link-status";
+/// Accounts gives the homeserver 3 s to vouch; this leaves room for that and the trip.
+const STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// Its answer is a few dozen bytes; anything larger is not an answer.
+const STATUS_MAX_BYTES: usize = 4096;
+
 /// Where the page returns when it was opened by this app (`app=1`). The host's
 /// web authentication session listens for this scheme.
 pub const CALLBACK_SCHEME: &str = "supermessage";
@@ -159,6 +174,67 @@ pub async fn request_link_token(client: &Client) -> CoreResult<LinkToken> {
         server_name: response.matrix_server_name.to_string(),
         expires_in_secs: response.expires_in.as_secs(),
     })
+}
+
+/// What Accounts' `link-status` answers, read leniently: only these two fields matter.
+#[derive(serde::Deserialize)]
+struct LinkStatus {
+    mxid: String,
+    linked: bool,
+}
+
+/// The answer's verdict for `user_id`: linked only when Accounts says so about
+/// this very account. An answer about another id, or anything unreadable, is not.
+fn linked_in(body: &[u8], user_id: &str) -> bool {
+    if body.len() > STATUS_MAX_BYTES {
+        return false;
+    }
+    serde_json::from_slice::<LinkStatus>(body)
+        .map(|s| s.linked && s.mxid == user_id)
+        .unwrap_or(false)
+}
+
+/// Whether Accounts at `origin` already has this account linked.
+///
+/// Mints a fresh OpenID token and posts it in the body, so the token is in no
+/// URL and no log. `false` for "not linked" and for every failure alike — the
+/// host shows the link button either way — and the failure is logged without
+/// the token or the answer's body.
+pub async fn is_linked(client: &Client, origin: &str) -> bool {
+    let Some(user_id) = client.user_id().map(|id| id.to_string()) else {
+        return false;
+    };
+    let Ok(token) = request_link_token(client).await else {
+        return false;
+    };
+    let body = serde_json::json!({ "token": token.token, "serverName": token.server_name });
+    let asked = client
+        .http_client()
+        .post(format!("{origin}{STATUS_PATH}"))
+        .header("Content-Type", "application/json")
+        .body(body.to_string())
+        .timeout(STATUS_TIMEOUT)
+        .send()
+        .await;
+    let response = match asked {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => {
+            tracing::warn!(
+                status = r.status().as_u16(),
+                "accounts did not say whether this account is linked"
+            );
+            return false;
+        }
+        Err(_) => {
+            // The error is dropped: reqwest's can quote the request.
+            tracing::warn!("accounts could not be asked whether this account is linked");
+            return false;
+        }
+    };
+    match response.bytes().await {
+        Ok(bytes) => linked_in(&bytes, &user_id),
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]
@@ -386,5 +462,121 @@ mod tests {
             matches!(&err, CoreError::Refused(m) if !m.contains("echo-me-not")),
             "{err:?}"
         );
+    }
+
+    /// A homeserver that issues one link token, and an Accounts whose
+    /// `link-status` answers `answer` with `status`.
+    async fn status_world(
+        status: u16,
+        answer: serde_json::Value,
+    ) -> (MatrixMockServer, Client, wiremock::MockServer) {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        Mock::given(method("POST"))
+            .and(path_regex(r"/openid/request_token$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": TOKEN,
+                "token_type": "Bearer",
+                "matrix_server_name": "id.agentpod.dev",
+                "expires_in": 300,
+            })))
+            .mount(server.server())
+            .await;
+        let accounts = wiremock::MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::path(STATUS_PATH))
+            .respond_with(ResponseTemplate::new(status).set_body_json(answer))
+            .mount(&accounts)
+            .await;
+        (server, client, accounts)
+    }
+
+    #[tokio::test]
+    async fn an_account_accounts_has_linked_reads_as_linked_and_the_token_rides_in_the_body() {
+        let (_hs, client, accounts) = status_world(200, serde_json::Value::Null).await;
+        let user = client.user_id().unwrap().to_string();
+        accounts.reset().await;
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::path(STATUS_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "mxid": user, "linked": true, "usableAt": null }),
+            ))
+            .expect(1)
+            .mount(&accounts)
+            .await;
+
+        assert!(is_linked(&client, &accounts.uri()).await);
+
+        let asked = &accounts.received_requests().await.unwrap()[0];
+        assert_eq!(asked.url.query(), None, "the token is in no URL");
+        assert!(!asked.url.as_str().contains("s3cr3t"));
+        assert!(
+            asked.headers.get("authorization").is_none(),
+            "Accounts gets no Matrix access token"
+        );
+        let body: serde_json::Value = serde_json::from_slice(&asked.body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({ "token": TOKEN, "serverName": "id.agentpod.dev" })
+        );
+    }
+
+    #[tokio::test]
+    async fn not_linked_or_any_doubt_reads_as_not_linked() {
+        let (_hs, client, _a) = status_world(200, serde_json::Value::Null).await;
+        let user = client.user_id().unwrap().to_string();
+        let answers = [
+            (
+                200,
+                serde_json::json!({ "mxid": user, "linked": false, "usableAt": null }),
+            ),
+            // An answer about somebody else is not an answer about this account.
+            (
+                200,
+                serde_json::json!({ "mxid": "@other:id.agentpod.dev", "linked": true }),
+            ),
+            (200, serde_json::json!({ "linked": true })),
+            (200, serde_json::json!("linked")),
+            (503, serde_json::json!({ "code": "HOMESERVER_UNREACHABLE" })),
+            (429, serde_json::json!({ "code": "RATE_LIMITED" })),
+            (404, serde_json::json!({ "mxid": user, "linked": true })),
+        ];
+        for (status, answer) in answers {
+            let (_hs, client, accounts) = status_world(status, answer.clone()).await;
+            assert!(
+                !is_linked(&client, &accounts.uri()).await,
+                "{status} {answer}"
+            );
+        }
+        // An Accounts that is not there at all.
+        assert!(!is_linked(&client, "http://127.0.0.1:9").await);
+    }
+
+    #[test]
+    fn an_oversized_answer_is_not_read() {
+        let mut big = br#"{"mxid":"@a:b","linked":true,"pad":""#.to_vec();
+        big.extend(std::iter::repeat_n(b'x', STATUS_MAX_BYTES));
+        big.extend(br#""}"#);
+        assert!(!linked_in(&big, "@a:b"));
+        assert!(linked_in(br#"{"mxid":"@a:b","linked":true}"#, "@a:b"));
+    }
+
+    #[tokio::test]
+    async fn a_homeserver_that_issues_no_token_means_accounts_is_never_asked() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                "errcode": "M_FORBIDDEN", "error": "no",
+            })))
+            .mount(server.server())
+            .await;
+        let accounts = wiremock::MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&accounts)
+            .await;
+        assert!(!is_linked(&client, &accounts.uri()).await);
     }
 }

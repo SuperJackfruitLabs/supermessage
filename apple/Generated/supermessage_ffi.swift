@@ -588,6 +588,13 @@ public protocol CoreProtocol : AnyObject {
     func accountLinkUrl(accountsUrl: String?) throws  -> String
     
     /**
+     * Whether this account is already linked to its Super Jackfruit account.
+     * `false` when there is nothing to link to and whenever Accounts cannot
+     * say; then show the link button as before.
+     */
+    func accountLinked(accountsUrl: String?) throws  -> Bool
+    
+    /**
      * What the dock above the composer says, from the core's own rows and its
      * own "sent this session" — see `core::acknowledgement::for_focused`. The
      * host sends no rows. `None` when the focused room is not `room_id` (the
@@ -1332,6 +1339,19 @@ open func accountLinkOrigin(accountsUrl: String?)throws  -> String? {
 open func accountLinkUrl(accountsUrl: String?)throws  -> String {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
     uniffi_supermessage_ffi_fn_method_core_account_link_url(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(accountsUrl),$0
+    )
+})
+}
+    
+    /**
+     * Whether this account is already linked to its Super Jackfruit account.
+     * `false` when there is nothing to link to and whenever Accounts cannot
+     * say; then show the link button as before.
+     */
+open func accountLinked(accountsUrl: String?)throws  -> Bool {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_supermessage_ffi_fn_method_core_account_linked(self.uniffiClonePointer(),
         FfiConverterOptionString.lower(accountsUrl),$0
     )
 })
@@ -6768,6 +6788,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_account_link_url() != 44474) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_method_core_account_linked() != 34279) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_acknowledgement() != 40306) {

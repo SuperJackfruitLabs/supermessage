@@ -696,6 +696,13 @@ public final class Session {
         (try? await client.accountLinkOrigin(accountsUrl: AccountLink.override(accountsURL))) ?? nil
     }
 
+    /// Whether this account is already linked to its Super Jackfruit account.
+    /// `false` on any doubt, so the screen keeps offering the link. Asked each
+    /// time the screen opens; nothing is kept.
+    public func accountLinked(accountsURL: String) async -> Bool {
+        (try? await client.accountLinked(accountsUrl: AccountLink.override(accountsURL))) ?? false
+    }
+
     /// The Accounts page to open in a web authentication session. Its fragment
     /// carries a fresh OpenID token: never log or keep this URL. Throws with the
     /// words to show when the homeserver issues no token.

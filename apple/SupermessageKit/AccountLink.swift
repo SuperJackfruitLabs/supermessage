@@ -7,7 +7,8 @@ import SupermessageFFI
 /// The core decides everything: whether this account has an Accounts to link
 /// to (`Session.accountLinkOrigin`), the page to open with a fresh OpenID token
 /// in its fragment (`Session.accountLinkURL`), and what the page's callback
-/// means (`linkedMxid`). The app only opens the page in a web authentication
+/// means (`linkedMxid`), and whether the account is already linked
+/// (`Session.accountLinked`). The app only opens the page in a web authentication
 /// session and shows the result. The URL carries the token: never log it,
 /// store it, or show it.
 public enum AccountLink {

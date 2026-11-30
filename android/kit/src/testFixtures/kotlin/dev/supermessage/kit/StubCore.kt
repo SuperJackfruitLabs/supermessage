@@ -30,6 +30,7 @@ open class StubCore : CoreInterface {
     override fun account(): AccountDto = throw NotImplementedError()
     override fun accountLinkOrigin(accountsUrl: kotlin.String?): kotlin.String? = throw NotImplementedError()
     override fun accountLinkUrl(accountsUrl: kotlin.String?): kotlin.String = throw NotImplementedError()
+    override fun accountLinked(accountsUrl: kotlin.String?): kotlin.Boolean = throw NotImplementedError()
     override fun agentAvatar(roomId: kotlin.String): AgentAvatar? = throw NotImplementedError()
     override fun attachmentDiscard(token: kotlin.String): Unit = throw NotImplementedError()
     override fun attachmentMarkVoice(roomId: kotlin.String, token: kotlin.String, durationMs: kotlin.ULong, waveform: List<kotlin.Float>): Unit = throw NotImplementedError()
