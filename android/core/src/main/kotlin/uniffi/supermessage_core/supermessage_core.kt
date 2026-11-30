@@ -5453,7 +5453,18 @@ data class TimelineItemDto (
      * someone else, and naming the sender told the room the wrong person had
      * been invited (issue #67).
      */
-    var `membershipSubject`: kotlin.String?
+    var `membershipSubject`: kotlin.String?, 
+    /**
+     * The thread this message is a reply in: its root's event id. `None`
+     * for a message in the main timeline, and for a thread's root itself.
+     */
+    var `threadRoot`: kotlin.String? = null, 
+    /**
+     * How many replies the thread this message roots has, as the homeserver
+     * counted them when it sent the root. `None` for a message that roots no
+     * thread, and for one whose replies have all been redacted.
+     */
+    var `threadReplies`: kotlin.UInt? = null
 ) {
     
     companion object
@@ -5486,6 +5497,8 @@ public object FfiConverterTypeTimelineItemDto: FfiConverterRustBuffer<TimelineIt
             FfiConverterSequenceString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalUInt.read(buf),
         )
     }
 
@@ -5510,7 +5523,9 @@ public object FfiConverterTypeTimelineItemDto: FfiConverterRustBuffer<TimelineIt
             FfiConverterSequenceTypeReactionDto.allocationSize(value.`reactions`) +
             FfiConverterSequenceString.allocationSize(value.`readBy`) +
             FfiConverterBoolean.allocationSize(value.`editable`) +
-            FfiConverterOptionalString.allocationSize(value.`membershipSubject`)
+            FfiConverterOptionalString.allocationSize(value.`membershipSubject`) +
+            FfiConverterOptionalString.allocationSize(value.`threadRoot`) +
+            FfiConverterOptionalUInt.allocationSize(value.`threadReplies`)
     )
 
     override fun write(value: TimelineItemDto, buf: ByteBuffer) {
@@ -5535,6 +5550,8 @@ public object FfiConverterTypeTimelineItemDto: FfiConverterRustBuffer<TimelineIt
             FfiConverterSequenceString.write(value.`readBy`, buf)
             FfiConverterBoolean.write(value.`editable`, buf)
             FfiConverterOptionalString.write(value.`membershipSubject`, buf)
+            FfiConverterOptionalString.write(value.`threadRoot`, buf)
+            FfiConverterOptionalUInt.write(value.`threadReplies`, buf)
     }
 }
 
@@ -5690,7 +5707,14 @@ data class TimelineRow (
      * (`crate::hidden_events`). The row stays in the list, and the grouping
      * above settles as if it were absent; a host leaves it undrawn.
      */
-    var `hidden`: kotlin.Boolean = false
+    var `hidden`: kotlin.Boolean = false, 
+    /**
+     * What to say about this message's thread, under it: "In a thread" for
+     * a reply in one, "3 replies in a thread" for a thread's root. `None`
+     * outside any thread. Threads are shown in the main timeline for now;
+     * see [`crate::item_view::thread_note`].
+     */
+    var `threadNote`: kotlin.String? = null
 ) {
     
     companion object
@@ -5721,6 +5745,7 @@ public object FfiConverterTypeTimelineRow: FfiConverterRustBuffer<TimelineRow> {
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalTypeMembershipPlacement.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -5743,7 +5768,8 @@ public object FfiConverterTypeTimelineRow: FfiConverterRustBuffer<TimelineRow> {
             FfiConverterBoolean.allocationSize(value.`hidesQuote`) +
             FfiConverterBoolean.allocationSize(value.`showsRuntime`) +
             FfiConverterOptionalTypeMembershipPlacement.allocationSize(value.`membership`) +
-            FfiConverterBoolean.allocationSize(value.`hidden`)
+            FfiConverterBoolean.allocationSize(value.`hidden`) +
+            FfiConverterOptionalString.allocationSize(value.`threadNote`)
     )
 
     override fun write(value: TimelineRow, buf: ByteBuffer) {
@@ -5766,6 +5792,7 @@ public object FfiConverterTypeTimelineRow: FfiConverterRustBuffer<TimelineRow> {
             FfiConverterBoolean.write(value.`showsRuntime`, buf)
             FfiConverterOptionalTypeMembershipPlacement.write(value.`membership`, buf)
             FfiConverterBoolean.write(value.`hidden`, buf)
+            FfiConverterOptionalString.write(value.`threadNote`, buf)
     }
 }
 

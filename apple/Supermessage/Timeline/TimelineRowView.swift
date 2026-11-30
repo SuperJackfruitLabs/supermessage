@@ -75,7 +75,19 @@ struct TimelineRowView: View {
     }
 
     var body: some View {
-        content
+        VStack(alignment: item.isOwn ? .trailing : .leading, spacing: 2) {
+            content
+            // Threads are drawn in the main timeline for now: a reply in one
+            // says so, and a thread's root says how many replies it has.
+            // Worded by the core (`core::item_view::thread_note`).
+            if let note = row.threadNote {
+                Text(note)
+                    .metaFace()
+                    .foregroundStyle(Theme.contentMuted)
+                    .frame(maxWidth: .infinity, alignment: item.isOwn ? .trailing : .leading)
+                    .accessibilityIdentifier("thread-note")
+            }
+        }
             // A wash behind the row the reader just jumped to from a quote,
             // which fades on its own: it answers "which one?" and then gets
             // out of the way.

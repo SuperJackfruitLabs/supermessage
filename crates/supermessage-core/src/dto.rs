@@ -479,6 +479,17 @@ pub struct TimelineItemDto {
     /// someone else, and naming the sender told the room the wrong person had
     /// been invited (issue #67).
     pub membership_subject: Option<String>,
+    /// The thread this message is a reply in: its root's event id. `None`
+    /// for a message in the main timeline, and for a thread's root itself.
+    #[uniffi(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_root: Option<String>,
+    /// How many replies the thread this message roots has, as the homeserver
+    /// counted them when it sent the root. `None` for a message that roots no
+    /// thread, and for one whose replies have all been redacted.
+    #[uniffi(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_replies: Option<u32>,
 }
 
 /// One member currently typing in a room, projected from the SDK's
@@ -996,6 +1007,13 @@ pub struct TimelineRow {
     #[uniffi(default = false)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// What to say about this message's thread, under it: "In a thread" for
+    /// a reply in one, "3 replies in a thread" for a thread's root. `None`
+    /// outside any thread. Threads are shown in the main timeline for now;
+    /// see [`crate::item_view::thread_note`].
+    #[uniffi(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread_note: Option<String>,
 }
 
 impl TimelineRow {
@@ -1060,6 +1078,8 @@ impl TimelineRow {
         let reply_preview = crate::item_view::reply_preview_excerpt(item.body.as_deref());
         let is_agent = crate::item_view::is_agent_row(&item);
         let is_long_read = crate::item_view::is_long_read(&item);
+        let thread_note =
+            crate::item_view::thread_note(item.thread_root.as_deref(), item.thread_replies);
         Self {
             item,
             view,
@@ -1080,6 +1100,7 @@ impl TimelineRow {
             shows_runtime: false,
             membership: None,
             hidden: false,
+            thread_note,
         }
     }
 }
@@ -1621,6 +1642,8 @@ mod wire_format_golden {
             read_by: vec![],
             editable: false,
             membership_subject: None,
+            thread_root: None,
+            thread_replies: None,
         };
         assert_eq!(
             serde_json::to_string(&item).unwrap(),
@@ -2057,6 +2080,8 @@ mod wire_format_golden {
             read_by: vec![],
             editable: false,
             membership_subject: None,
+            thread_root: None,
+            thread_replies: None,
         }
     }
 }

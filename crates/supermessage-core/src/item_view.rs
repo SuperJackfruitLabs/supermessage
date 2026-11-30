@@ -454,6 +454,22 @@ pub fn membership_verb(detail: Option<&str>) -> String {
     .to_string()
 }
 
+/// What to say under a message about its thread.
+///
+/// Threads are drawn in the main timeline for now, in order with everything
+/// else, so a reply in one says it is in one, and a thread's root says how
+/// many replies it has. Without this a thread reply from Element read as a
+/// plain message quoting whatever came before it in the thread, and a root
+/// gave no sign anyone had answered it.
+pub fn thread_note(thread_root: Option<&str>, thread_replies: Option<u32>) -> Option<String> {
+    match (thread_root, thread_replies) {
+        (_, Some(1)) => Some("1 reply in a thread".to_string()),
+        (_, Some(n)) if n > 1 => Some(format!("{n} replies in a thread")),
+        (Some(_), _) => Some("In a thread".to_string()),
+        _ => None,
+    }
+}
+
 /// The reply quote for an item, or `None` when the item is not a reply.
 pub fn reply_quote_view(reply_to: Option<&ReplyToDto>) -> Option<ReplyQuoteView> {
     let reply_to = reply_to?;
@@ -1051,6 +1067,8 @@ mod tests {
             read_by: Vec::new(),
             editable: false,
             membership_subject: None,
+            thread_root: None,
+            thread_replies: None,
         }
     }
 

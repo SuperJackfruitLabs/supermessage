@@ -7,6 +7,13 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- Threads show in the main timeline, on iOS, Android and desktop. A reply sent in a thread from
+  another client says "In a thread" under it, and the message that started a thread says how many
+  replies it has ("2 replies in a thread"). Until now a thread reply looked like an ordinary
+  message quoting whatever came before it in the thread. Opening a thread on its own is not here
+  yet. A thread's reply count is the homeserver's when the message arrived, and may not move
+  until the room is opened again.
+
 ## v0.1.9 — 2026-11-30
 
 - On iOS, Settings → Account says "Linked as @you:server" when your Matrix account is already

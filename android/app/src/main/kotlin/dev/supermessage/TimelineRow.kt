@@ -164,145 +164,165 @@ fun TimelineRow(
     // a row built without an opinion still names its sender.
     val named = attribution.ifEmpty { row.senderName }
 
-    when (val view = row.view) {
-        // `voice` is an agent's answer read aloud: its player above the text,
-        // one message. The voice message's own row is `None` (core::voice_reply).
-        is ItemView.Bubble ->
-            MessageBlock(
-                row = row,
-                named = named,
-                muted = view.muted,
-                blocks = view.blocks,
-                spoken = view.voice,
-                continuesRun = continuesRun,
-                endsRun = endsRun,
-                readers = readers,
-                highlighted = highlighted,
-                onQuoteTap = onQuoteTap,
-                faceUri = faceUri,
-                loadFace = loadFace,
-                onReact = onReact,
-                prelude = prelude,
-                modifier = modifier,
-            )
-
-        // Centred italic prose *about* its sender, not something they said.
-        ItemView.Emote ->
-            Text(
-                "$named ${row.item.body ?: ""}",
-                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
-            )
-
-        is ItemView.System -> SystemLine(view.text, modifier)
-
-        // A message this device holds no key for is still a message: someone
-        // sent it, at a time. A centred grey line read like "Krishna joined",
-        // an event about the room rather than a gap in it
-        // (`TimelineRowView.swift:153-158`). Every other placeholder stays a
-        // quiet line.
-        is ItemView.Placeholder ->
-            if (view.kind == PlaceholderKind.UnableToDecrypt) {
-                UndecryptableRow(
+    // Threads are drawn in the main timeline for now: a reply in one says so,
+    // and a thread's root says how many replies it has. Worded by the core
+    // (`core::item_view::thread_note`). The row's gestures stay on the whole.
+    val drawn: @Composable (Modifier) -> Unit = { inner ->
+        when (val view = row.view) {
+            // `voice` is an agent's answer read aloud: its player above the text,
+            // one message. The voice message's own row is `None` (core::voice_reply).
+            is ItemView.Bubble ->
+                MessageBlock(
                     row = row,
                     named = named,
-                    text = view.text,
+                    muted = view.muted,
+                    blocks = view.blocks,
+                    spoken = view.voice,
+                    continuesRun = continuesRun,
+                    endsRun = endsRun,
+                    readers = readers,
+                    highlighted = highlighted,
+                    onQuoteTap = onQuoteTap,
+                    faceUri = faceUri,
+                    loadFace = loadFace,
+                    onReact = onReact,
+                    prelude = prelude,
+                    modifier = inner,
+                )
+
+            // Centred italic prose *about* its sender, not something they said.
+            ItemView.Emote ->
+                Text(
+                    "$named ${row.item.body ?: ""}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = inner.fillMaxWidth().padding(vertical = 6.dp),
+                )
+
+            is ItemView.System -> SystemLine(view.text, inner)
+
+            // A message this device holds no key for is still a message: someone
+            // sent it, at a time. A centred grey line read like "Krishna joined",
+            // an event about the room rather than a gap in it
+            // (`TimelineRowView.swift:153-158`). Every other placeholder stays a
+            // quiet line.
+            is ItemView.Placeholder ->
+                if (view.kind == PlaceholderKind.UnableToDecrypt) {
+                    UndecryptableRow(
+                        row = row,
+                        named = named,
+                        text = view.text,
+                        continuesRun = continuesRun,
+                        faceUri = faceUri,
+                        loadFace = loadFace,
+                        modifier = inner,
+                    )
+                } else {
+                    SystemLine(view.text, inner)
+                }
+
+            // Carries no text: formatted here, from the item's own timestamp,
+            // because formatting reads a clock and a locale and both belong
+            // where the rendering is.
+            ItemView.DateDivider ->
+                DateDividerLine(row.item.timestampMs, now, inner)
+
+            // A word at the trailing end names the line: bare, it read as a
+            // stray divider (`TimelineRowView.swift:136-151`). Accent, never amber.
+            ItemView.UnreadMarker -> UnreadLine(inner)
+
+            is ItemView.Image ->
+                ImageRow(
+                    named = named,
+                    alt = view.alt,
+                    width = view.width,
+                    height = view.height,
+                    caption = view.caption,
+                    picture = row.item.eventId?.let(imageUri)?.let { uri -> remember(uri) { uri.decodeDataUri() } },
+                    modifier = inner,
+                )
+
+            is ItemView.MediaFile ->
+                MediaFileRow(
+                    label = view.label,
+                    filename = view.filename,
+                    size = view.size,
+                    // Your own file on your side, as your bubbles are — which is
+                    // where a voice note's transcript is drawn under it.
+                    modifier = inner
+                        .fillMaxWidth()
+                        .wrapContentWidth(if (row.item.isOwn) Alignment.End else Alignment.Start),
+                )
+
+            // `m.audio`: a player, not a file row. Voice note or audio file is
+            // the core's call (`audio.isVoice`); see `AudioNote`. `transcript` is
+            // what the note said, drawn under it in this row: the core folded the
+            // transcript notice in, however late it landed, and hid the notice's
+            // own row (`core::voice_transcript::reconcile`).
+            is ItemView.Audio ->
+                AudioRow(
+                    row = row,
+                    audio = view.audio,
+                    named = named,
                     continuesRun = continuesRun,
                     faceUri = faceUri,
                     loadFace = loadFace,
-                    modifier = modifier,
+                    transcript = view.transcript,
+                    modifier = inner,
                 )
-            } else {
-                SystemLine(view.text, modifier)
-            }
 
-        // Carries no text: formatted here, from the item's own timestamp,
-        // because formatting reads a clock and a locale and both belong
-        // where the rendering is.
-        ItemView.DateDivider ->
-            DateDividerLine(row.item.timestampMs, now, modifier)
+            // A suite event — a Superpipeline card or run, a permission request,
+            // station status. `DecisionCard` renders the whole fallback-chain
+            // decision; see its own doc for the three states it handles.
+            is ItemView.CustomEvent ->
+                DecisionCard(
+                    view = view.view,
+                    label = view.label,
+                    eventType = view.eventType,
+                    senderName = named,
+                    answers = decisionAnswers,
+                    answerKey = row.item.eventId ?: row.item.id,
+                    modifier = inner,
+                    onDecide = onDecide,
+                )
 
-        // A word at the trailing end names the line: bare, it read as a
-        // stray divider (`TimelineRowView.swift:136-151`). Accent, never amber.
-        ItemView.UnreadMarker -> UnreadLine(modifier)
+            // An agent's failed turn, as the card the core parsed off the hub's
+            // message. See `TurnErrorCardView`.
+            is ItemView.TurnError ->
+                TurnErrorRow(
+                    row = row, named = named, card = view.card,
+                    faceUri = faceUri, loadFace = loadFace, onReact = onReact, modifier = inner,
+                )
 
-        is ItemView.Image ->
-            ImageRow(
-                named = named,
-                alt = view.alt,
-                width = view.width,
-                height = view.height,
-                caption = view.caption,
-                picture = row.item.eventId?.let(imageUri)?.let { uri -> remember(uri) { uri.decodeDataUri() } },
-                modifier = modifier,
+            // What a voice note said, when its note is not loaded to carry it:
+            // on the note's side, with no header — it belongs to the note, not
+            // to the agent that posted it.
+            is ItemView.VoiceTranscript ->
+                VoiceTranscriptView(transcript = view.transcript, onOwnNote = view.onOwnNote, modifier = inner)
+
+            // Deliberately nothing. A row for this would still occupy layout
+            // space — "deliberately silent should mean absent, not empty" is
+            // `displayRows`'s reason for filtering `None` out upstream, and
+            // this composable honours the same rule for whatever the filter
+            // still hands it.
+            ItemView.None -> Unit
+        }
+    }
+    val note = row.threadNote
+    if (note == null) {
+        drawn(modifier)
+    } else {
+        Column(modifier) {
+            drawn(Modifier)
+            Text(
+                note,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+                textAlign = if (row.item.isOwn) TextAlign.End else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp).testTag("thread-note"),
             )
-
-        is ItemView.MediaFile ->
-            MediaFileRow(
-                label = view.label,
-                filename = view.filename,
-                size = view.size,
-                // Your own file on your side, as your bubbles are — which is
-                // where a voice note's transcript is drawn under it.
-                modifier = modifier
-                    .fillMaxWidth()
-                    .wrapContentWidth(if (row.item.isOwn) Alignment.End else Alignment.Start),
-            )
-
-        // `m.audio`: a player, not a file row. Voice note or audio file is
-        // the core's call (`audio.isVoice`); see `AudioNote`. `transcript` is
-        // what the note said, drawn under it in this row: the core folded the
-        // transcript notice in, however late it landed, and hid the notice's
-        // own row (`core::voice_transcript::reconcile`).
-        is ItemView.Audio ->
-            AudioRow(
-                row = row,
-                audio = view.audio,
-                named = named,
-                continuesRun = continuesRun,
-                faceUri = faceUri,
-                loadFace = loadFace,
-                transcript = view.transcript,
-                modifier = modifier,
-            )
-
-        // A suite event — a Superpipeline card or run, a permission request,
-        // station status. `DecisionCard` renders the whole fallback-chain
-        // decision; see its own doc for the three states it handles.
-        is ItemView.CustomEvent ->
-            DecisionCard(
-                view = view.view,
-                label = view.label,
-                eventType = view.eventType,
-                senderName = named,
-                answers = decisionAnswers,
-                answerKey = row.item.eventId ?: row.item.id,
-                modifier = modifier,
-                onDecide = onDecide,
-            )
-
-        // An agent's failed turn, as the card the core parsed off the hub's
-        // message. See `TurnErrorCardView`.
-        is ItemView.TurnError ->
-            TurnErrorRow(
-                row = row, named = named, card = view.card,
-                faceUri = faceUri, loadFace = loadFace, onReact = onReact, modifier = modifier,
-            )
-
-        // What a voice note said, when its note is not loaded to carry it:
-        // on the note's side, with no header — it belongs to the note, not
-        // to the agent that posted it.
-        is ItemView.VoiceTranscript ->
-            VoiceTranscriptView(transcript = view.transcript, onOwnNote = view.onOwnNote, modifier = modifier)
-
-        // Deliberately nothing. A row for this would still occupy layout
-        // space — "deliberately silent should mean absent, not empty" is
-        // `displayRows`'s reason for filtering `None` out upstream, and
-        // this composable honours the same rule for whatever the filter
-        // still hands it.
-        ItemView.None -> Unit
+        }
     }
 }
 

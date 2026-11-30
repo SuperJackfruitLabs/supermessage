@@ -1455,6 +1455,15 @@
       </div>
     </div>
     <ReactionsRow item={item} interactive={row.canReplyOrReact} alignEnd={item.isOwn} overlap={item.isOwn} onToggle={handleToggleReaction} />
+    {#if row.threadNote}
+      <!--
+        Threads are drawn in the main timeline for now: a reply in one says so,
+        and a thread's root says how many replies it has (core::item_view::thread_note).
+      -->
+      <p class="mt-1 font-sans text-meta text-content-faint {item.isOwn ? 'text-right' : ''}" data-testid="thread-note">
+        {row.threadNote}
+      </p>
+    {/if}
     {#if item.isOwn}
       {@const meta = ownMeta(row, ends)}
       {@const readers = readersFor(item, faces)}
