@@ -2937,10 +2937,20 @@ impl FocusedTimeline {
         // quote a fallback (`is_falling_back: true`), the form a client that
         // does not know threads sends, and thread-aware clients — this one
         // included — then draw no quote. So that case is built here.
-        let in_thread = timeline
-            .item_by_event_id(&event_id)
-            .await
-            .is_some_and(|item| item.content().thread_root().is_some());
+        // Decided from the event itself: one that has scrolled out of the
+        // loaded timeline, or a timeline rebuilt since, is looked up in the
+        // event cache or on the homeserver (`make_reply_event` would fetch it
+        // the same way).
+        let in_thread = match timeline.item_by_event_id(&event_id).await {
+            Some(item) => item.content().thread_root().is_some(),
+            None => timeline
+                .room()
+                .load_or_fetch_event(&event_id, None)
+                .await
+                .ok()
+                .and_then(|event| event.raw().deserialize_as::<serde_json::Value>().ok())
+                .is_some_and(|json| json["content"]["m.relates_to"]["rel_type"] == "m.thread"),
+        };
         if in_thread {
             let reply = Reply {
                 event_id,
@@ -8215,6 +8225,80 @@ mod thread_tests {
         let relates = &sent[1]["m.relates_to"];
         assert!(relates.get("rel_type").is_none(), "{relates}");
         assert_eq!(relates["m.in_reply_to"]["event_id"], "$plain");
+        focused.clear_and_join().await;
+    }
+
+    /// A message that has scrolled out of the loaded timeline is still
+    /// known to be in a thread: it is looked up, not assumed outside one.
+    ///
+    /// Mutation seen failing: deciding from the loaded items alone.
+    #[tokio::test]
+    async fn a_reply_to_an_unloaded_message_in_a_thread_is_a_reply_within_it() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        server
+            .mock_room_messages()
+            .ok(Default::default())
+            .mount()
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .ok(matrix_sdk::ruma::event_id!("$sent:example.org"))
+            .mount()
+            .await;
+        let old = event(
+            "$old",
+            1,
+            json!({ "msgtype": "m.text", "body": "earlier", "m.relates_to": {
+                "rel_type": "m.thread", "event_id": "$oldroot",
+                "is_falling_back": true, "m.in_reply_to": { "event_id": "$oldroot" },
+            } }),
+            json!({}),
+        );
+        let old = matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(
+            serde_json::from_value(old).unwrap(),
+        );
+        server
+            .mock_room_event()
+            .match_event_id()
+            .ok(old)
+            .mount()
+            .await;
+        let room_id = room_id!("!r:example.org");
+        server
+            .sync_room(&client, {
+                JoinedRoomBuilder::new(room_id).add_timeline_event(
+                    serde_json::from_value::<matrix_sdk::ruma::serde::Raw<_>>(event(
+                        "$plain",
+                        5,
+                        json!({ "msgtype": "m.text", "body": "hello" }),
+                        json!({}),
+                    ))
+                    .unwrap(),
+                )
+            })
+            .await;
+        struct Quiet;
+        impl crate::event::EventSink for Quiet {
+            fn emit(&self, _: crate::event::CoreEvent) {}
+        }
+        let focused = FocusedTimeline::default();
+        focused
+            .subscribe(&client, room_id.as_str(), std::sync::Arc::new(Quiet))
+            .await
+            .unwrap();
+
+        focused
+            .send_reply(room_id.as_str(), "Agreed", "$old")
+            .await
+            .unwrap();
+        let sent = sent_bodies(&server, 1).await;
+        let relates = &sent[0]["m.relates_to"];
+        assert_eq!(relates["rel_type"], "m.thread", "{relates}");
+        assert_eq!(relates["event_id"], "$oldroot");
+        assert_ne!(relates["is_falling_back"], true, "{relates}");
         focused.clear_and_join().await;
     }
 

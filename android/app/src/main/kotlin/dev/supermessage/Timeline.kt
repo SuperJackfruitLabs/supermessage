@@ -501,8 +501,9 @@ fun Timeline(
                 val row = display.row
                 val hasMenu = !messageMenuActions(row).isEmpty
                 val time = revealedTime(row, ::clockLabel)
-                // A quote the core hides (D6, `hidesQuote`) is not drawn, so it has no jump.
-                val quoteJump: (() -> Unit)? = row.item.replyTo?.eventId?.takeIf { !row.hidesQuote }?.let { parent ->
+                // A quote the core hides (D6, `hidesQuote`), or does not draw at all (a
+                // thread's fallback), has no jump.
+                val quoteJump: (() -> Unit)? = row.item.replyTo?.eventId?.takeIf { !row.hidesQuote && row.replyQuote != null }?.let { parent ->
                     idByEventId[parent]?.let { target -> { jumpTo(target) } }
                 }
                 Box(modifier = Modifier.fillMaxWidth()) {
