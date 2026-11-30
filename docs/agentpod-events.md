@@ -31,12 +31,15 @@ at `seq: 1`, which is what distinguishes a fresh answer from more of the last
 one.
 
 **Who may send one.** The `room_id` is the sender's own claim, and any Matrix
-user can send a to-device event to any device. So an event is read only when
-the room it names is one this account has joined and its sender is a joined
-member of that room; anything else is dropped before its `seq` is looked at.
-AgentPod sends as the room's agent, so its deltas pass. A sender the local store
-has not loaded yet (sliding sync loads members lazily) is looked up once on the
-homeserver.
+user, on this homeserver or over federation, can send a to-device event to any
+device. So an event is read only when the room it names is one this account has
+joined and its sender is a joined member of that room; anything else is dropped
+before its `seq` is looked at. AgentPod sends as the room's agent, so its deltas
+pass. The local store is believed only when it holds the room's whole member
+list; otherwise the homeserver is asked for that one sender's member event, and
+the answer is kept for five minutes (one minute for a refusal), so the check
+costs about one request per room and sender. A member who leaves can still draw
+a live card until that answer runs out.
 
 **Nothing here is room history.** To-device messages are not stored on the
 homeserver, are not paginated, and are not visible to any other client or to

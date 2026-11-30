@@ -29,7 +29,12 @@ use std::sync::Mutex;
 
 use matrix_sdk::event_handler::{Ctx, EventHandlerHandle};
 use matrix_sdk::ruma::events::macros::EventContent;
-use matrix_sdk::ruma::events::room::member::MembershipState;
+use std::time::{Duration, Instant};
+
+use matrix_sdk::config::RequestConfig;
+use matrix_sdk::ruma::api::client::state::get_state_event_for_key;
+use matrix_sdk::ruma::events::room::member::{MembershipState, RoomMemberEventContent};
+use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::{RoomId, UserId};
 use matrix_sdk::{Client, RoomState};
 use serde::{Deserialize, Serialize};
@@ -334,6 +339,44 @@ fn deliver(
     sink.emit(raw);
 }
 
+/// How long an answer to "may this sender write this room's live turn" is
+/// kept. A member who leaves can still draw a live card for this long, and a
+/// sender we refused is not asked about again sooner than [`REFUSED_FOR`].
+const ALLOWED_FOR: Duration = Duration::from_secs(5 * 60);
+const REFUSED_FOR: Duration = Duration::from_secs(60);
+/// Past this many remembered answers the whole cache is dropped rather than
+/// pruned: it only bounds memory, and a fresh start costs one request each.
+const WRITERS_KEPT: usize = 512;
+/// The longest the membership lookup may hold up the sync loop.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Remembered answers to "may this sender write this room's live turn".
+///
+/// The check runs inside the SDK's sync loop: to-device handlers are awaited
+/// there, so every request it makes holds up the next room keys and deltas.
+/// Remembering answers keeps the cost at one request per room and sender, for
+/// an agent streaming several deltas a second and for a stranger repeating a
+/// forged one alike.
+#[derive(Default)]
+struct Writers(Mutex<HashMap<(String, String), (bool, Instant)>>);
+
+impl Writers {
+    fn cached(&self, room_id: &str, sender: &str, now: Instant) -> Option<bool> {
+        let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (allowed, at) = *map.get(&(room_id.to_string(), sender.to_string()))?;
+        let keep = if allowed { ALLOWED_FOR } else { REFUSED_FOR };
+        (now.saturating_duration_since(at) < keep).then_some(allowed)
+    }
+
+    fn remember(&self, room_id: &str, sender: &str, allowed: bool, now: Instant) {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= WRITERS_KEPT {
+            map.clear();
+        }
+        map.insert((room_id.to_string(), sender.to_string()), (allowed, now));
+    }
+}
+
 /// Whether `sender` may write `room_id`'s live turn.
 ///
 /// A to-device event names its room in its own content, and any Matrix user
@@ -342,11 +385,13 @@ fn deliver(
 /// joined member of it. Checked before anything else reads the delta, so a
 /// refused one cannot move the room's sequence either.
 ///
-/// Sliding sync loads members lazily, so a sender the local store has not seen
-/// is looked up on the homeserver. The SDK fetches a room's members once and
-/// reads its store after that, so a stranger repeating deltas costs at most one
-/// request per room.
-async fn may_write(client: &Client, room_id: &str, sender: &UserId) -> bool {
+/// The local store is believed only when it holds the room's whole member
+/// list. Sliding sync loads members lazily and drops that mark whenever a
+/// room's timeline has a gap, and a leave inside a gap never reaches the
+/// store; so otherwise the homeserver is asked for this one sender's member
+/// event (not the whole list), once, with a short timeout and no retries, and
+/// the answer is remembered (see [`Writers`]).
+async fn may_write(client: &Client, writers: &Writers, room_id: &str, sender: &UserId) -> bool {
     let Ok(room_id) = RoomId::parse(room_id) else {
         return false;
     };
@@ -356,12 +401,43 @@ async fn may_write(client: &Client, room_id: &str, sender: &UserId) -> bool {
     if room.state() != RoomState::Joined {
         return false;
     }
-    let member = match room.get_member_no_sync(sender).await {
-        Ok(Some(member)) => Some(member),
-        Ok(None) => room.get_member(sender).await.ok().flatten(),
-        Err(_) => None,
+    let now = Instant::now();
+    if let Some(allowed) = writers.cached(room_id.as_str(), sender.as_str(), now) {
+        return allowed;
+    }
+    let stored = if room.are_members_synced() {
+        room.get_member_no_sync(sender)
+            .await
+            .ok()
+            .flatten()
+            .map(|member| *member.membership() == MembershipState::Join)
+    } else {
+        None
     };
-    member.is_some_and(|member| *member.membership() == MembershipState::Join)
+    let allowed = match stored {
+        Some(allowed) => allowed,
+        None => joined_on_the_homeserver(client, &room_id, sender).await,
+    };
+    writers.remember(room_id.as_str(), sender.as_str(), allowed, now);
+    allowed
+}
+
+/// Asks the homeserver for `sender`'s member event in `room_id`. Anything
+/// but a `join` — no event, an error, a timeout — is a refusal.
+async fn joined_on_the_homeserver(client: &Client, room_id: &RoomId, sender: &UserId) -> bool {
+    let request = get_state_event_for_key::v3::Request::new(
+        room_id.to_owned(),
+        StateEventType::RoomMember,
+        sender.to_string(),
+    );
+    let config = RequestConfig::new().timeout(LOOKUP_TIMEOUT).disable_retry();
+    let Ok(response) = client.send(request).with_request_config(config).await else {
+        return false;
+    };
+    response
+        .into_content()
+        .deserialize_as_unchecked::<RoomMemberEventContent>()
+        .is_ok_and(|content| content.membership == MembershipState::Join)
 }
 
 /// Listen for live turn text and forward it to the webview.
@@ -383,14 +459,16 @@ pub fn listen(
     });
     client.add_event_handler_context(std::sync::Arc::new(LiveState::default()));
     client.add_event_handler_context(std::sync::Arc::new(ThoughtState::default()));
+    client.add_event_handler_context(std::sync::Arc::new(Writers::default()));
 
     client.add_event_handler(
         |ev: StreamDeltaToDeviceEvent,
          client: Client,
+         writers: Ctx<std::sync::Arc<Writers>>,
          sink: Ctx<Arc<dyn EventSink>>,
          feed: Ctx<TurnFeed>,
          state: Ctx<std::sync::Arc<LiveState>>| async move {
-            if !may_write(&client, &ev.content.room_id, &ev.sender).await {
+            if !may_write(&client, &writers, &ev.content.room_id, &ev.sender).await {
                 return;
             }
             let content = ev.content;
@@ -430,10 +508,11 @@ pub fn listen(
     client.add_event_handler(
         |ev: ThoughtDeltaToDeviceEvent,
          client: Client,
+         writers: Ctx<std::sync::Arc<Writers>>,
          sink: Ctx<Arc<dyn EventSink>>,
          feed: Ctx<TurnFeed>,
          state: Ctx<std::sync::Arc<ThoughtState>>| async move {
-            if !may_write(&client, &ev.content.room_id, &ev.sender).await {
+            if !may_write(&client, &writers, &ev.content.room_id, &ev.sender).await {
                 return;
             }
             let content = ev.content;
@@ -485,9 +564,10 @@ pub fn listen(
     client.add_event_handler(
         |ev: ToolUpdateToDeviceEvent,
          client: Client,
+         writers: Ctx<std::sync::Arc<Writers>>,
          sink: Ctx<Arc<dyn EventSink>>,
          feed: Ctx<TurnFeed>| async move {
-            if !may_write(&client, &ev.content.room_id, &ev.sender).await {
+            if !may_write(&client, &writers, &ev.content.room_id, &ev.sender).await {
                 return;
             }
             let payload = ToolPayload::from_wire(ev.content);
@@ -867,18 +947,19 @@ mod deliver_tests {
 
 /// Who may write a room's live turn.
 ///
-/// A to-device event names its room in its content, and any Matrix user can
-/// send one to any device. So a delta is only believed when its sender is a
+/// A to-device event names its room in its own content, and any Matrix user
+/// can send one to any device. So a delta is only believed when its sender is a
 /// joined member of the room it names, and that room is one we are in.
 #[cfg(test)]
 mod sender_tests {
     use std::sync::Mutex as StdMutex;
 
-    use matrix_sdk::ruma::events::room::member::MembershipState;
-    use matrix_sdk::ruma::room_id;
+    use matrix_sdk::ruma::{room_id, RoomId, UserId};
     use matrix_sdk::test_utils::mocks::MatrixMockServer;
-    use matrix_sdk_test::{event_factory::EventFactory, JoinedRoomBuilder};
+    use matrix_sdk_test::{event_factory::EventFactory, JoinedRoomBuilder, LeftRoomBuilder};
     use serde_json::json;
+    use wiremock::matchers::{method, path_regex};
+    use wiremock::{Mock, ResponseTemplate};
 
     use super::*;
 
@@ -897,9 +978,23 @@ mod sender_tests {
         }
     }
 
+    impl Shown {
+        fn rooms(&self) -> Vec<String> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
     const ROOM: &str = "!agent:example.org";
     const AGENT: &str = "@agent_quill:example.org";
     const STRANGER: &str = "@mallory:example.org";
+
+    fn room() -> &'static RoomId {
+        room_id!("!agent:example.org")
+    }
+
+    fn user(id: &str) -> matrix_sdk::ruma::OwnedUserId {
+        UserId::parse(id).unwrap()
+    }
 
     fn delta(kind: &str, sender: &str, room: &str) -> serde_json::Value {
         let content = match kind {
@@ -922,33 +1017,46 @@ mod sender_tests {
         "dev.agentpod.tool.update",
     ];
 
-    /// A client in `ROOM`, whose local store knows `members` as joined, and
-    /// whose homeserver answers `/members` with `fetched`.
-    async fn client_in_room(
+    /// The homeserver's answer to "what is `who`'s membership in the room":
+    /// `Some(state)`, or a 404 for someone it has no member event for.
+    /// `expect` pins how many times it may be asked.
+    async fn serve_membership(
         server: &MatrixMockServer,
-        members: &[&str],
-        fetched: &[(&str, MembershipState)],
-    ) -> (Client, Arc<Shown>) {
+        who: &str,
+        state: Option<&str>,
+        expect: impl Into<wiremock::Times>,
+    ) {
+        // Matched on the local part: how the SDK percent-encodes `@` and `:`
+        // in the path is its business.
+        let localpart = who.trim_start_matches('@').split(':').next().unwrap();
+        let path = format!(
+            "^/_matrix/client/v3/rooms/[^/]+/state/m\\.room\\.member/[^/]*{}[^/]*$",
+            regex::escape(localpart)
+        );
+        let response = match state {
+            Some(state) => ResponseTemplate::new(200).set_body_json(json!({ "membership": state })),
+            None => ResponseTemplate::new(404)
+                .set_body_json(json!({ "errcode": "M_NOT_FOUND", "error": "not found" })),
+        };
+        Mock::given(method("GET"))
+            .and(path_regex(path))
+            .respond_with(response)
+            .expect(expect)
+            .mount(server.server())
+            .await;
+    }
+
+    /// A client joined to `ROOM`, whose local store holds `stored` as joined
+    /// members, listening for live events.
+    async fn client_in_room(server: &MatrixMockServer, stored: &[&str]) -> (Client, Arc<Shown>) {
         let client = server.client_builder().build().await;
-        let room = room_id!("!agent:example.org");
-        let f = EventFactory::new().room(room);
-        let fetched = fetched
-            .iter()
-            .map(|(user, state)| {
-                f.member(&matrix_sdk::ruma::UserId::parse(*user).unwrap())
-                    .membership(state.clone())
-                    .into_raw()
-            })
-            .collect();
-        server.mock_get_members().ok(fetched).mount().await;
+        let f = EventFactory::new().room(room());
         server
             .mock_sync()
             .ok_and_run(&client, |builder| {
-                let mut joined = JoinedRoomBuilder::new(room);
-                for member in members {
-                    joined = joined.add_state_event(
-                        f.member(&matrix_sdk::ruma::UserId::parse(*member).unwrap()),
-                    );
+                let mut joined = JoinedRoomBuilder::new(room());
+                for member in stored {
+                    joined = joined.add_state_event(f.member(&user(member)));
                 }
                 builder.add_joined_room(joined);
             })
@@ -972,9 +1080,10 @@ mod sender_tests {
     async fn a_joined_member_writes_the_live_turn() {
         for kind in KINDS {
             let server = MatrixMockServer::new().await;
-            let (client, shown) = client_in_room(&server, &[AGENT], &[]).await;
+            serve_membership(&server, AGENT, Some("join"), ..).await;
+            let (client, shown) = client_in_room(&server, &[AGENT]).await;
             send(&server, &client, delta(kind, AGENT, ROOM)).await;
-            assert_eq!(*shown.0.lock().unwrap(), vec![ROOM.to_string()], "{kind}");
+            assert_eq!(shown.rooms(), vec![ROOM.to_string()], "{kind}");
         }
     }
 
@@ -984,49 +1093,114 @@ mod sender_tests {
     async fn a_sender_outside_the_room_is_not_shown() {
         for kind in KINDS {
             let server = MatrixMockServer::new().await;
-            let (client, shown) =
-                client_in_room(&server, &[AGENT], &[(AGENT, MembershipState::Join)]).await;
+            serve_membership(&server, STRANGER, None, ..).await;
+            let (client, shown) = client_in_room(&server, &[AGENT]).await;
             send(&server, &client, delta(kind, STRANGER, ROOM)).await;
-            assert!(shown.0.lock().unwrap().is_empty(), "{kind}");
+            assert!(shown.rooms().is_empty(), "{kind}");
         }
     }
 
     #[tokio::test]
-    async fn a_room_we_are_not_in_is_not_shown() {
+    async fn a_room_we_do_not_know_is_not_shown() {
         for kind in KINDS {
             let server = MatrixMockServer::new().await;
-            let (client, shown) = client_in_room(&server, &[AGENT], &[]).await;
+            serve_membership(&server, AGENT, Some("join"), ..).await;
+            let (client, shown) = client_in_room(&server, &[AGENT]).await;
             send(
                 &server,
                 &client,
                 delta(kind, AGENT, "!elsewhere:example.org"),
             )
             .await;
-            assert!(shown.0.lock().unwrap().is_empty(), "{kind}");
+            assert!(shown.rooms().is_empty(), "{kind}");
         }
     }
 
-    /// A member who has left can no longer write: the store's `leave` is
-    /// believed rather than looked up again.
+    /// A room we have left is not ours to draw in, whoever writes.
+    ///
+    /// Mutation seen failing: dropping the `RoomState::Joined` check.
     #[tokio::test]
-    async fn a_member_who_left_is_not_shown() {
+    async fn a_room_we_have_left_is_not_shown() {
         let server = MatrixMockServer::new().await;
-        let (client, shown) =
-            client_in_room(&server, &[], &[(AGENT, MembershipState::Leave)]).await;
+        serve_membership(&server, AGENT, Some("join"), ..).await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
+        server
+            .mock_sync()
+            .ok_and_run(&client, |builder| {
+                builder.add_left_room(LeftRoomBuilder::new(room()));
+            })
+            .await;
         send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
-        assert!(shown.0.lock().unwrap().is_empty());
+        assert!(shown.rooms().is_empty());
     }
 
-    /// Sliding sync loads members lazily, so a writer the local store has
-    /// not seen yet is looked up on the homeserver rather than refused.
+    /// The store's `join` is only as good as its member list. Sliding sync
+    /// loads members lazily and misses a leave inside a timeline gap, so while
+    /// the list is not complete the homeserver is asked instead.
     ///
-    /// Mutation seen failing: reading the local store only refuses it.
+    /// Mutation seen failing: believing the store's `join` whatever
+    /// `are_members_synced` says.
     #[tokio::test]
-    async fn a_member_the_store_has_not_loaded_is_looked_up() {
+    async fn a_stale_join_in_an_incomplete_store_is_checked() {
         let server = MatrixMockServer::new().await;
-        let (client, shown) = client_in_room(&server, &[], &[(AGENT, MembershipState::Join)]).await;
+        serve_membership(&server, AGENT, Some("leave"), 1).await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
         send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
-        assert_eq!(*shown.0.lock().unwrap(), vec![ROOM.to_string()]);
+        assert!(shown.rooms().is_empty());
+    }
+
+    /// With the room's whole member list in the store, the store is believed
+    /// and the homeserver is not asked.
+    #[tokio::test]
+    async fn a_complete_store_answers_without_asking() {
+        let server = MatrixMockServer::new().await;
+        serve_membership(&server, AGENT, Some("join"), 0).await;
+        let f = EventFactory::new().room(room());
+        server
+            .mock_get_members()
+            .ok(vec![f.member(&user(AGENT)).into_raw()])
+            .mount()
+            .await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
+        client
+            .get_room(room())
+            .unwrap()
+            .sync_members()
+            .await
+            .unwrap();
+        send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
+        assert_eq!(shown.rooms(), vec![ROOM.to_string()]);
+    }
+
+    /// A stranger repeating deltas costs one request, not one per delta: the
+    /// check runs inside the sync loop, so each request holds it up.
+    ///
+    /// Mutation seen failing: not remembering a refusal.
+    #[tokio::test]
+    async fn a_repeated_stranger_costs_one_request() {
+        let server = MatrixMockServer::new().await;
+        serve_membership(&server, STRANGER, None, 1).await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
+        for _ in 0..5 {
+            send(&server, &client, delta(KINDS[0], STRANGER, ROOM)).await;
+        }
+        assert!(shown.rooms().is_empty());
+    }
+
+    /// The agent's own deltas, a few a second, cost one request too.
+    ///
+    /// Mutation seen failing: not remembering an answer.
+    #[tokio::test]
+    async fn the_agents_own_stream_costs_one_request() {
+        let server = MatrixMockServer::new().await;
+        serve_membership(&server, AGENT, Some("join"), 1).await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
+        for seq in 1..=3u64 {
+            let mut d = delta(KINDS[0], AGENT, ROOM);
+            d["content"]["seq"] = json!(seq);
+            send(&server, &client, d).await;
+        }
+        assert_eq!(shown.rooms().len(), 3);
     }
 
     /// A refused delta must not move the room's sequence either: a stranger
@@ -1037,12 +1211,26 @@ mod sender_tests {
     #[tokio::test]
     async fn a_refused_delta_does_not_make_the_real_one_stale() {
         let server = MatrixMockServer::new().await;
-        let (client, shown) =
-            client_in_room(&server, &[AGENT], &[(AGENT, MembershipState::Join)]).await;
+        serve_membership(&server, STRANGER, None, ..).await;
+        serve_membership(&server, AGENT, Some("join"), ..).await;
+        let (client, shown) = client_in_room(&server, &[AGENT]).await;
         let mut forged = delta(KINDS[0], STRANGER, ROOM);
         forged["content"]["seq"] = json!(99);
         send(&server, &client, forged).await;
         send(&server, &client, delta(KINDS[0], AGENT, ROOM)).await;
-        assert_eq!(*shown.0.lock().unwrap(), vec![ROOM.to_string()]);
+        assert_eq!(shown.rooms(), vec![ROOM.to_string()]);
+    }
+
+    /// Who was refused or allowed is remembered for a while, not for good: a
+    /// member who leaves stops writing once the answer runs out.
+    #[test]
+    fn an_answer_runs_out() {
+        let writers = Writers::default();
+        let now = std::time::Instant::now();
+        writers.remember(ROOM, AGENT, true, now);
+        assert_eq!(writers.cached(ROOM, AGENT, now), Some(true));
+        assert_eq!(writers.cached(ROOM, AGENT, now + ALLOWED_FOR), None);
+        writers.remember(ROOM, STRANGER, false, now);
+        assert_eq!(writers.cached(ROOM, STRANGER, now + REFUSED_FOR), None);
     }
 }
