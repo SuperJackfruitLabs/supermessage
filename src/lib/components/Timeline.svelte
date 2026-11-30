@@ -2129,7 +2129,7 @@
                 Android: a card or a placeholder can be in a thread too.
               -->
               <p
-                class="-mt-1 mb-1 font-sans text-meta text-content-muted {item.isOwn ? 'text-right' : ''}"
+                class="pb-1.5 font-sans text-meta text-content-muted {item.isOwn ? 'text-right' : ''}"
                 data-testid="thread-note"
               >
                 {row.threadNote}
