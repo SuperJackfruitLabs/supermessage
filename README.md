@@ -107,7 +107,7 @@ handling requires a compatible bridge on the receiving side.
 
 ## Installing
 
-Choose an asset from the [v0.1.8 release](https://github.com/SuperJackfruitLabs/supermessage/releases/tag/v0.1.8) (2026-11-30):
+Choose an asset from the [v0.1.9 release](https://github.com/SuperJackfruitLabs/supermessage/releases/tag/v0.1.9) (2026-11-30):
 
 | Platform | Download |
 | --- | --- |
