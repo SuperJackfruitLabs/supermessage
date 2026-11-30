@@ -7,6 +7,8 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+## v0.1.9 — 2026-11-30
+
 - On iOS, Settings → Account says "Linked as @you:server" when your Matrix account is already
   linked to your Super Jackfruit account, instead of offering to link it again. The app asks
   Accounts each time the screen opens; if Accounts cannot say, the link button shows as before.
