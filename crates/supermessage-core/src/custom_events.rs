@@ -104,16 +104,27 @@ const FIELD_VALUE_MAX_CHARS: usize = 300;
 
 const FIELD_LABEL_MAX_CHARS: usize = 60;
 
+/// A row's quieter line ([`CustomEventField::detail`]). Room for a kind and a
+/// few paths; past it the line is cut like any other value.
+const FIELD_DETAIL_MAX_CHARS: usize = 400;
+
 /// An option is a *button*, and a row of them is a decision a person has to
 /// make at a glance.
 const DECISION_MAX_OPTIONS: usize = 4;
 
-/// One labelled row on a card. Both halves are display text.
+/// One labelled row on a card. Every part is display text.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomEventField {
     pub label: String,
     pub value: String,
+    /// A quieter line under the row, when the renderer has one: a turn's tool
+    /// kind and the paths it touched ("edit · src/a.rs, src/b.rs +2 more").
+    /// A host draws it muted beneath the value, as text. `None` for every
+    /// other row, and absent from the JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub detail: Option<String>,
 }
 
 /// One answer the reader can give.
@@ -260,6 +271,15 @@ pub struct CustomEventOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[uniffi(default = None)]
     pub held: Option<crate::gate_release::GateHold>,
+    /// The check whose failure sent a card of overdue checks back
+    /// (`crate::gate_checks`, decision `returned`): its line, what the board
+    /// said about it (`detail`) and its result's link (`url`, through
+    /// [`safe_url`]). A host draws the detail and an "Open the result" link
+    /// under the receipt. `None` on every other receipt, and absent from the
+    /// JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub failed_check: Option<crate::gate_checks::GateCheck>,
 }
 
 /// What a renderer returns.
@@ -429,6 +449,9 @@ fn bound_fields(fields: Vec<CustomEventField>) -> Vec<CustomEventField> {
         .map(|field| CustomEventField {
             label: bound_text(&field.label, FIELD_LABEL_MAX_CHARS),
             value: bound_text(&field.value, FIELD_VALUE_MAX_CHARS),
+            detail: field
+                .detail
+                .map(|detail| bound_text(&detail, FIELD_DETAIL_MAX_CHARS)),
         })
         .collect()
 }
@@ -714,6 +737,7 @@ impl CustomEventRenderer for DemoNoteRenderer {
                 fields: vec![CustomEventField {
                     label: "Note".into(),
                     value: title,
+                    detail: None,
                 }],
                 reasoning: None,
                 link: None,
@@ -806,6 +830,52 @@ fn shorten_path(token: &str) -> String {
     format!("…/{}", segments[segments.len() - 2..].join("/"))
 }
 
+/// How many of a tool's paths its row names before it counts the rest.
+const LOCATIONS_SHOWN: usize = 3;
+
+/// One path, as the row says it. A real path is far shorter; this only stops
+/// one sender-chosen string from taking the whole line.
+const LOCATION_MAX_CHARS: usize = 120;
+
+/// A tool row's quieter line: its kind, then the paths it touched —
+/// "edit · src/a.rs, src/b.rs +2 more". `None` when the sender gave neither.
+///
+/// Both are display text, read one level down and never coerced: `kind` is
+/// ACP's tool kind passed through by the hub unvalidated (opaque, never
+/// switched on), and each path is drawn verbatim, bounded, never shortened
+/// as a title's are — this line is where the whole path is said.
+fn tool_detail(entry: &Value) -> Option<String> {
+    let kind = entry
+        .get("kind")
+        .and_then(Value::as_str)
+        .filter(|kind| !kind.trim().is_empty())
+        .map(|kind| bound_text(kind.trim(), FIELD_LABEL_MAX_CHARS));
+    let empty: Vec<Value> = Vec::new();
+    let paths: Vec<&str> = entry
+        .get("locations")
+        .and_then(Value::as_array)
+        .unwrap_or(&empty)
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|path| !path.trim().is_empty())
+        .collect();
+    let mut where_ = paths
+        .iter()
+        .take(LOCATIONS_SHOWN)
+        .map(|path| bound_text(path, LOCATION_MAX_CHARS))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > LOCATIONS_SHOWN {
+        where_.push_str(&format!(" +{} more", paths.len() - LOCATIONS_SHOWN));
+    }
+    match (kind, where_.is_empty()) {
+        (None, true) => None,
+        (Some(kind), true) => Some(kind),
+        (None, false) => Some(where_),
+        (Some(kind), false) => Some(format!("{kind} \u{b7} {where_}")),
+    }
+}
+
 pub const TURN_ACTIVITY_EVENT_TYPE: &str = "dev.agentpod.turn.v1";
 
 pub struct TurnActivityRenderer;
@@ -851,6 +921,7 @@ impl CustomEventRenderer for TurnActivityRenderer {
             fields.push(CustomEventField {
                 label: "Did".into(),
                 value: format!("{total} {noun}{failed_note}"),
+                detail: None,
             });
         }
 
@@ -869,6 +940,7 @@ impl CustomEventRenderer for TurnActivityRenderer {
             fields.push(CustomEventField {
                 label: status.unwrap_or_else(|| "did".to_string()),
                 value: tool_title(&title),
+                detail: tool_detail(entry),
             });
         }
 
@@ -876,6 +948,7 @@ impl CustomEventRenderer for TurnActivityRenderer {
             fields.push(CustomEventField {
                 label: "and".into(),
                 value: format!("{} more not listed", omitted as i64),
+                detail: None,
             });
         }
         // No `reasoning`: treaty's dev.agentpod.turn.v1 has none, and no
@@ -944,6 +1017,7 @@ impl CustomEventRenderer for PermissionRequestRenderer {
         let fields = vec![CustomEventField {
             label: "Wants to".into(),
             value: title.clone(),
+            detail: None,
         }];
         if options.is_empty() {
             // Nothing to decide. `bound_decision` would reject an empty list
@@ -1036,11 +1110,13 @@ impl CustomEventRenderer for GateRenderer {
         let mut fields = vec![CustomEventField {
             label: "Card".into(),
             value: card_title.clone(),
+            detail: None,
         }];
         if let Some(stage) = safe_string_field(content, "stage_key", FIELD_LABEL_MAX_CHARS) {
             fields.push(CustomEventField {
                 label: "Stage".into(),
                 value: stage,
+                detail: None,
             });
         }
 
@@ -1155,6 +1231,7 @@ mod tests {
                 .map(|(label, value)| CustomEventField {
                     label: label.to_string(),
                     value: value.to_string(),
+                    detail: None,
                 })
                 .collect();
             self
@@ -1201,6 +1278,7 @@ mod tests {
                     fields: vec![CustomEventField {
                         label: "Title".into(),
                         value: title,
+                        detail: None,
                     }],
                     reasoning: None,
                     link: None,
@@ -1238,7 +1316,8 @@ mod tests {
             CustomEventView::Rendered {
                 fields: vec![CustomEventField {
                     label: "Note".into(),
-                    value: "hello".into()
+                    value: "hello".into(),
+                    detail: None,
                 }],
                 reasoning: None,
                 newer_version: false,
@@ -1885,7 +1964,8 @@ mod tests {
             CustomEventView::Rendered {
                 fields: vec![CustomEventField {
                     label: "Note".into(),
-                    value: "Deployed to staging".into()
+                    value: "Deployed to staging".into(),
+                    detail: None,
                 }],
                 reasoning: None,
                 newer_version: false,
@@ -1939,27 +2019,146 @@ mod tests {
             fields[0],
             CustomEventField {
                 label: "Did".into(),
-                value: "2 things, 1 failed".into()
+                value: "2 things, 1 failed".into(),
+                detail: None,
             }
         );
         assert_eq!(
             fields[1],
             CustomEventField {
                 label: "completed".into(),
-                value: "Read src/main.ts".into()
+                value: "Read src/main.ts".into(),
+                detail: Some("read".into()),
             }
         );
         assert_eq!(
             fields[2],
             CustomEventField {
                 label: "failed".into(),
-                value: "Run tests".into()
+                value: "Run tests".into(),
+                detail: Some("execute".into()),
             }
         );
         assert!(matches!(
             view,
             CustomEventView::Rendered { decision: None, .. }
         ));
+    }
+
+    #[test]
+    fn a_turns_tool_row_says_what_kind_it_was_and_which_paths_it_touched() {
+        // The live card shows them while the turn runs; once it is gone, the
+        // turn card is the only record of which files a tool touched.
+        let mut turn = a_turn();
+        turn["tools"] = json!([{
+            "id": "c1", "title": "Edit two files", "kind": "edit", "status": "completed",
+            "locations": ["src/a.rs", "src/b.rs:12"]
+        }]);
+        let view = render_with(Box::new(TurnActivityRenderer), turn);
+        assert_eq!(
+            rendered_fields(&view)[1],
+            CustomEventField {
+                label: "completed".into(),
+                value: "Edit two files".into(),
+                detail: Some("edit \u{b7} src/a.rs, src/b.rs:12".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_turns_paths_are_capped_and_say_how_many_more() {
+        let mut turn = a_turn();
+        turn["tools"] = json!([{
+            "id": "c1", "title": "Edit", "status": "completed",
+            "locations": ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"]
+        }]);
+        let view = render_with(Box::new(TurnActivityRenderer), turn);
+        assert_eq!(
+            rendered_fields(&view)[1].detail.as_deref(),
+            Some("a.rs, b.rs, c.rs +2 more"),
+            "no kind: the paths alone, the first three and a count"
+        );
+
+        // Exactly at the cap there is nothing more to admit.
+        let mut turn = a_turn();
+        turn["tools"] = json!([{
+            "id": "c1", "title": "Edit", "status": "completed",
+            "locations": ["a.rs", "b.rs", "c.rs"]
+        }]);
+        let view = render_with(Box::new(TurnActivityRenderer), turn);
+        assert_eq!(
+            rendered_fields(&view)[1].detail.as_deref(),
+            Some("a.rs, b.rs, c.rs")
+        );
+    }
+
+    #[test]
+    fn a_turns_paths_are_drawn_verbatim_and_bounded_one_by_one() {
+        // Not shortened from the front as a title's are: this line is where
+        // the whole path is said. Only a path too long to be one is cut.
+        let deep = "/Users/someone/Projects/app/crates/core/src/lib.rs";
+        let huge = format!("/{}", "x".repeat(LOCATION_MAX_CHARS + 50));
+        let mut turn = a_turn();
+        turn["tools"] = json!([{
+            "id": "c1", "title": "Edit", "status": "completed",
+            "locations": [deep, huge]
+        }]);
+        let view = render_with(Box::new(TurnActivityRenderer), turn);
+        let detail = rendered_fields(&view)[1].detail.clone().expect("a detail");
+        let (first, second) = detail.split_once(", ").expect("two paths");
+        assert_eq!(first, deep);
+        assert_eq!(second.chars().count(), LOCATION_MAX_CHARS + 1);
+        assert!(second.ends_with('\u{2026}'), "the cut was silent");
+    }
+
+    #[test]
+    fn a_turns_kind_and_paths_degrade_rather_than_coerce() {
+        // Anything but a string is skipped, a blank one too; a kind that is
+        // not a non-blank string is no kind. Nothing is stringified.
+        let mut turn = a_turn();
+        turn["tools"] = json!([
+            { "id": "c1", "title": "One", "status": "completed", "kind": { "evil": true },
+              "locations": [42, null, { "path": "x" }, "  ", "kept.rs"] },
+            { "id": "c2", "title": "Two", "status": "completed", "kind": "   ",
+              "locations": "not-an-array" },
+            { "id": "c3", "title": "Three", "status": "completed" }
+        ]);
+        turn["counts"] = json!({ "total": 3, "failed": 0, "omitted": 0 });
+        let view = render_with(Box::new(TurnActivityRenderer), turn);
+        let fields = rendered_fields(&view);
+        assert_eq!(fields[1].detail.as_deref(), Some("kept.rs"));
+        assert_eq!(fields[2].detail, None);
+        assert_eq!(fields[3].detail, None);
+    }
+
+    #[test]
+    fn a_rows_detail_is_bounded_like_any_other_value() {
+        let fields = bound_fields(vec![CustomEventField {
+            label: "done".into(),
+            value: "v".into(),
+            detail: Some("d".repeat(FIELD_DETAIL_MAX_CHARS + 10)),
+        }]);
+        let detail = fields[0].detail.as_deref().expect("kept");
+        assert_eq!(detail.chars().count(), FIELD_DETAIL_MAX_CHARS + 1);
+        assert!(detail.ends_with('\u{2026}'));
+    }
+
+    #[test]
+    fn a_row_without_a_detail_says_nothing_about_one_in_json() {
+        let json = serde_json::to_value(CustomEventField {
+            label: "Card".into(),
+            value: "Ship it".into(),
+            detail: None,
+        })
+        .unwrap();
+        assert_eq!(json, json!({ "label": "Card", "value": "Ship it" }));
+        let json = serde_json::to_value(CustomEventField {
+            label: "done".into(),
+            value: "Edit".into(),
+            detail: Some("edit".into()),
+        })
+        .unwrap();
+        assert_eq!(json["detail"], "edit");
     }
 
     #[test]
@@ -2021,7 +2220,8 @@ mod tests {
             rendered_fields(&view)[0],
             CustomEventField {
                 label: "Did".into(),
-                value: "1 thing".into()
+                value: "1 thing".into(),
+                detail: None,
             }
         );
     }
@@ -2035,7 +2235,8 @@ mod tests {
             rendered_fields(&view).last().expect("a last field"),
             &CustomEventField {
                 label: "and".into(),
-                value: "5 more not listed".into()
+                value: "5 more not listed".into(),
+                detail: None,
             }
         );
     }
@@ -2106,7 +2307,8 @@ mod tests {
             fields[0],
             CustomEventField {
                 label: "Wants to".into(),
-                value: "Write src/main.ts".into()
+                value: "Write src/main.ts".into(),
+                detail: None,
             }
         );
         let decision = decision.as_ref().expect("a decision");

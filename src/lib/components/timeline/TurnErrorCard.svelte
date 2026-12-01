@@ -28,6 +28,18 @@
     {#if card.source}<span class="text-content-muted">· {card.source}</span>{/if}
   </p>
   <p class="selectable m-0 mt-1 break-words whitespace-pre-wrap text-content">{card.message}</p>
+  <!--
+    Which harness ran the turn, and what `retryable` says in the core's words
+    (`TurnErrorCard.retry_hint`). Nothing is said about retrying when the sender did not.
+  -->
+  {#if card.harness}
+    <p class="m-0 mt-1 text-meta text-content-muted" data-testid="turn-error-harness">
+      Harness <span class="selectable font-mono text-content">{card.harness}</span>
+    </p>
+  {/if}
+  {#if card.retryHint}
+    <p class="m-0 mt-0.5 text-meta text-content-muted" data-testid="turn-error-retry">{card.retryHint}</p>
+  {/if}
   {#if repeats}
     <p class="m-0 mt-1 text-meta text-content-muted">{repeats}</p>
   {/if}

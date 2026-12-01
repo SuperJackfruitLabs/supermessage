@@ -42,7 +42,8 @@ private val failedTurn: TimelineRowDto
             TurnErrorCard(
                 kind = TurnErrorKind.QUOTA, label = "Usage limit reached", source = "kimi-coding / k2p6",
                 headline = "Usage limit reached · kimi-coding / k2p6", message = "You have hit the limit for this period.",
-                harness = "openclaw", provider = null, model = null, retryable = null, attempts = emptyList(),
+                harness = "openclaw", provider = null, model = null, retryable = false, attempts = emptyList(),
+                retryHint = "Trying again won't help.",
             ),
         ),
     ).copy(isAgent = true)

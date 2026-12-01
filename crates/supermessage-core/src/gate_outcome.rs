@@ -357,6 +357,7 @@ pub fn resolved_gates(rows: &[TimelineRow]) -> HashMap<String, CustomEventOutcom
                             gate_id: gate.gate_id.to_string(),
                             held_until,
                         }),
+                    failed_check: None,
                 },
             );
         }

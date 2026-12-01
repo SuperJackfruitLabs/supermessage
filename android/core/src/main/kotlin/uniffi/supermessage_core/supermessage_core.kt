@@ -1831,11 +1831,18 @@ public object FfiConverterTypeCustomEventDecisionOption: FfiConverterRustBuffer<
 
 
 /**
- * One labelled row on a card. Both halves are display text.
+ * One labelled row on a card. Every part is display text.
  */
 data class CustomEventField (
     var `label`: kotlin.String, 
-    var `value`: kotlin.String
+    var `value`: kotlin.String, 
+    /**
+     * A quieter line under the row, when the renderer has one: a turn's tool
+     * kind and the paths it touched ("edit · src/a.rs, src/b.rs +2 more").
+     * A host draws it muted beneath the value, as text. `None` for every
+     * other row, and absent from the JSON.
+     */
+    var `detail`: kotlin.String? = null
 ) {
     
     companion object
@@ -1849,17 +1856,20 @@ public object FfiConverterTypeCustomEventField: FfiConverterRustBuffer<CustomEve
         return CustomEventField(
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: CustomEventField) = (
             FfiConverterString.allocationSize(value.`label`) +
-            FfiConverterString.allocationSize(value.`value`)
+            FfiConverterString.allocationSize(value.`value`) +
+            FfiConverterOptionalString.allocationSize(value.`detail`)
     )
 
     override fun write(value: CustomEventField, buf: ByteBuffer) {
             FfiConverterString.write(value.`label`, buf)
             FfiConverterString.write(value.`value`, buf)
+            FfiConverterOptionalString.write(value.`detail`, buf)
     }
 }
 
@@ -1904,7 +1914,16 @@ data class CustomEventOutcome (
      * (`crate::gate_release`): the receipt says until when and offers Pull
      * back. `None` once it went ahead, was pulled back, or never waited.
      */
-    var `held`: GateHold? = null
+    var `held`: GateHold? = null, 
+    /**
+     * The check whose failure sent a card of overdue checks back
+     * (`crate::gate_checks`, decision `returned`): its line, what the board
+     * said about it (`detail`) and its result's link (`url`, through
+     * [`safe_url`]). A host draws the detail and an "Open the result" link
+     * under the receipt. `None` on every other receipt, and absent from the
+     * JSON.
+     */
+    var `failedCheck`: GateCheck? = null
 ) {
     
     companion object
@@ -1921,6 +1940,7 @@ public object FfiConverterTypeCustomEventOutcome: FfiConverterRustBuffer<CustomE
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalTypeGateHold.read(buf),
+            FfiConverterOptionalTypeGateCheck.read(buf),
         )
     }
 
@@ -1929,7 +1949,8 @@ public object FfiConverterTypeCustomEventOutcome: FfiConverterRustBuffer<CustomE
             FfiConverterOptionalString.allocationSize(value.`decidedBy`) +
             FfiConverterString.allocationSize(value.`summary`) +
             FfiConverterOptionalString.allocationSize(value.`prompt`) +
-            FfiConverterOptionalTypeGateHold.allocationSize(value.`held`)
+            FfiConverterOptionalTypeGateHold.allocationSize(value.`held`) +
+            FfiConverterOptionalTypeGateCheck.allocationSize(value.`failedCheck`)
     )
 
     override fun write(value: CustomEventOutcome, buf: ByteBuffer) {
@@ -1938,6 +1959,7 @@ public object FfiConverterTypeCustomEventOutcome: FfiConverterRustBuffer<CustomE
             FfiConverterString.write(value.`summary`, buf)
             FfiConverterOptionalString.write(value.`prompt`, buf)
             FfiConverterOptionalTypeGateHold.write(value.`held`, buf)
+            FfiConverterOptionalTypeGateCheck.write(value.`failedCheck`, buf)
     }
 }
 
@@ -2229,7 +2251,13 @@ data class GateCheck (
      * checks are over by the time it opens, and which an override could not
      * reference.
      */
-    var `overridable`: kotlin.Boolean
+    var `overridable`: kotlin.Boolean, 
+    /**
+     * What the board said about it when it failed — "lint: failure" — from
+     * the hub's failed-check notice, bounded. A host draws it under the
+     * line. `None` until a notice says so, and absent from the JSON.
+     */
+    var `detail`: kotlin.String? = null
 ) {
     
     companion object
@@ -2247,6 +2275,7 @@ public object FfiConverterTypeGateCheck: FfiConverterRustBuffer<GateCheck> {
             FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -2256,7 +2285,8 @@ public object FfiConverterTypeGateCheck: FfiConverterRustBuffer<GateCheck> {
             FfiConverterTypeCheckStatus.allocationSize(value.`status`) +
             FfiConverterOptionalString.allocationSize(value.`url`) +
             FfiConverterString.allocationSize(value.`line`) +
-            FfiConverterBoolean.allocationSize(value.`overridable`)
+            FfiConverterBoolean.allocationSize(value.`overridable`) +
+            FfiConverterOptionalString.allocationSize(value.`detail`)
     )
 
     override fun write(value: GateCheck, buf: ByteBuffer) {
@@ -2266,6 +2296,7 @@ public object FfiConverterTypeGateCheck: FfiConverterRustBuffer<GateCheck> {
             FfiConverterOptionalString.write(value.`url`, buf)
             FfiConverterString.write(value.`line`, buf)
             FfiConverterBoolean.write(value.`overridable`, buf)
+            FfiConverterOptionalString.write(value.`detail`, buf)
     }
 }
 
@@ -6166,7 +6197,13 @@ data class TurnErrorCard (
      * already folded — see [`TurnErrorAttempt::count`]. Empty when the
      * sender listed none.
      */
-    var `attempts`: List<TurnErrorAttempt>
+    var `attempts`: List<TurnErrorAttempt>, 
+    /**
+     * What [`Self::retryable`] says, in the words every host draws:
+     * [`RETRY_MAY_HELP`] or [`RETRY_WONT_HELP`]. `None` when the sender did
+     * not say — nothing is guessed from the kind.
+     */
+    var `retryHint`: kotlin.String? = null
 ) {
     
     companion object
@@ -6188,6 +6225,7 @@ public object FfiConverterTypeTurnErrorCard: FfiConverterRustBuffer<TurnErrorCar
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterSequenceTypeTurnErrorAttempt.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -6201,7 +6239,8 @@ public object FfiConverterTypeTurnErrorCard: FfiConverterRustBuffer<TurnErrorCar
             FfiConverterOptionalString.allocationSize(value.`provider`) +
             FfiConverterOptionalString.allocationSize(value.`model`) +
             FfiConverterOptionalBoolean.allocationSize(value.`retryable`) +
-            FfiConverterSequenceTypeTurnErrorAttempt.allocationSize(value.`attempts`)
+            FfiConverterSequenceTypeTurnErrorAttempt.allocationSize(value.`attempts`) +
+            FfiConverterOptionalString.allocationSize(value.`retryHint`)
     )
 
     override fun write(value: TurnErrorCard, buf: ByteBuffer) {
@@ -6215,6 +6254,7 @@ public object FfiConverterTypeTurnErrorCard: FfiConverterRustBuffer<TurnErrorCar
             FfiConverterOptionalString.write(value.`model`, buf)
             FfiConverterOptionalBoolean.write(value.`retryable`, buf)
             FfiConverterSequenceTypeTurnErrorAttempt.write(value.`attempts`, buf)
+            FfiConverterOptionalString.write(value.`retryHint`, buf)
     }
 }
 
@@ -11546,6 +11586,38 @@ public object FfiConverterOptionalTypeGateAnswersV2: FfiConverterRustBuffer<Gate
         } else {
             buf.put(1)
             FfiConverterTypeGateAnswersV2.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeGateCheck: FfiConverterRustBuffer<GateCheck?> {
+    override fun read(buf: ByteBuffer): GateCheck? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeGateCheck.read(buf)
+    }
+
+    override fun allocationSize(value: GateCheck?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeGateCheck.allocationSize(value)
+        }
+    }
+
+    override fun write(value: GateCheck?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeGateCheck.write(value, buf)
         }
     }
 }

@@ -6,7 +6,8 @@
     TimelineItem,
   } from "$lib/ipc";
   import type { AnsweredDecision } from "$lib/stores/answeredDecisions.svelte";
-  import { answerElsewhere, answeredWhen, arrangeOptions, asksForComment, checkLines, decisionChoices, heldLine, optionCaption, quorumProgress, receiptOutcome, releaseLine, waitingLine } from "./decisionView";
+  import { answerElsewhere, answeredWhen, arrangeOptions, asksForComment, checkLines, decisionChecks, decisionChoices, heldLine, optionCaption, quorumProgress, receiptOutcome, releaseLine, waitingLine } from "./decisionView";
+  import CheckResult from "./CheckResult.svelte";
   import { cubicOut } from "svelte/easing";
   import InlineFailure from "./InlineFailure.svelte";
   import RequestChangesDialog from "./RequestChangesDialog.svelte";
@@ -219,7 +220,16 @@
       >
         {field.label}
       </dt>
-      <dd class="m-0 min-w-0 break-words">{field.value}</dd>
+      <dd class="m-0 min-w-0 break-words">
+        {field.value}
+        {#if field.detail}
+          <!--
+            A quieter line under the row, worded by the core: a turn's tool
+            kind and the paths it touched, verbatim and capped there.
+          -->
+          <span class="block font-mono text-meta break-words text-content-muted" data-testid="field-detail">{field.detail}</span>
+        {/if}
+      </dd>
     {/each}
   </dl>
   {#if view.view.reasoning}
@@ -294,6 +304,10 @@
     </p>
     {#if heldLine(outcome, Date.now())}
       <p class="mt-1 font-sans text-meta text-content-muted" data-testid="decision-held">{heldLine(outcome, Date.now())}</p>
+    {/if}
+    {#if outcome.failedCheck}
+      <!-- The check that sent the card back: what the board said, and where its result is. -->
+      <CheckResult check={outcome.failedCheck} {onOpenLink} />
     {/if}
   </div>
 {/if}
@@ -403,8 +417,11 @@
     -->
     {#if checkLines(decision).length > 0}
       <ul class="mt-2 font-sans text-meta text-content-muted" data-testid="decision-checks">
-        {#each checkLines(decision) as line (line)}
-          <li data-testid="decision-check">{line}</li>
+        {#each decisionChecks(decision) as check (check.name)}
+          <li>
+            <span data-testid="decision-check">{check.line}</span>
+            <CheckResult {check} {onOpenLink} />
+          </li>
         {/each}
       </ul>
     {/if}

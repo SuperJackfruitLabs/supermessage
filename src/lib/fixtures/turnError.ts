@@ -31,6 +31,7 @@ export const turnErrorCard: TurnErrorCard = {
   provider: "kimi-coding",
   model: "k2p6",
   retryable: false,
+  retryHint: "Trying again won't help.",
   attempts: [
     attempt(
       "kimi-coding",

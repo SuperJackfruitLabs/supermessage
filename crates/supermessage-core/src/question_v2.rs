@@ -349,16 +349,19 @@ impl CustomEventRenderer for QuestionV2Renderer {
             vec![CustomEventField {
                 label: "Request".into(),
                 value: STK_APPROVAL_FIELD_VALUE.into(),
+                detail: None,
             }]
         } else {
             let mut fields = vec![CustomEventField {
                 label: "Card".into(),
                 value: question.card_title.clone(),
+                detail: None,
             }];
             if let Some(stage) = &question.stage_key {
                 fields.push(CustomEventField {
                     label: "Stage".into(),
                     value: stage.clone(),
+                    detail: None,
                 });
             }
             fields

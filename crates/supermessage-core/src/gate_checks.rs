@@ -175,6 +175,12 @@ pub struct GateCheck {
     /// checks are over by the time it opens, and which an override could not
     /// reference.
     pub overridable: bool,
+    /// What the board said about it when it failed — "lint: failure" — from
+    /// the hub's failed-check notice, bounded. A host draws it under the
+    /// line. `None` until a notice says so, and absent from the JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub detail: Option<String>,
 }
 
 /// "build (CI) — passed", "quality (verdict) — overridden by rakesh".
@@ -212,6 +218,7 @@ fn parse_check(raw: &Value, overridable_card: bool) -> Option<GateCheck> {
         url,
         line: check_line(name, provider, status, None),
         overridable: overridable_card && status.open(),
+        detail: None,
     })
 }
 
@@ -342,10 +349,12 @@ impl CustomEventRenderer for ChecksWaitingRenderer {
             CustomEventField {
                 label: "Card".into(),
                 value: waiting.card_title.clone(),
+                detail: None,
             },
             CustomEventField {
                 label: "Stage".into(),
                 value: waiting.stage_key.clone(),
+                detail: None,
             },
         ];
         CustomEventRenderResult {
@@ -445,6 +454,11 @@ enum Happened {
     /// it could not go back and waits for a person.
     Failed {
         returned_to: Option<String>,
+        /// What the board said about it, bounded; `None` when it said
+        /// nothing (absent, blank, or not a string).
+        detail: Option<String>,
+        /// Its result, only through `safe_url`.
+        url: Option<String>,
     },
     Overridden {
         by: Option<String>,
@@ -496,6 +510,9 @@ fn notice_of(item: &TimelineItemDto) -> Option<Notice> {
                 Value::String(s) if !s.is_empty() => Some(s.clone()),
                 _ => return None,
             },
+            detail: safe_string_field(check, "detail", FIELD_VALUE_MAX_CHARS)
+                .filter(|detail| !detail.trim().is_empty()),
+            url: check.get("url").and_then(Value::as_str).and_then(safe_url),
         },
         (CHECK_OVERRIDDEN_TYPE, "overridden") => Happened::Overridden {
             by: safe_string_field(content, "overridden_by", WHO_MAX_CHARS)
@@ -589,7 +606,7 @@ pub(crate) fn apply_to_view(
     if about.is_empty() {
         return view;
     }
-    let mut returned: Option<&Notice> = None;
+    let mut returned: Option<(&Notice, GateCheck)> = None;
     for notice in &about {
         let Some(check) = waiting
             .checks
@@ -601,14 +618,35 @@ pub(crate) fn apply_to_view(
         match &notice.happened {
             Happened::Failed {
                 returned_to: Some(_),
+                detail,
+                url,
             } => {
-                returned = Some(notice);
+                // Its checks are over: the receipt keeps this one, failed,
+                // with what the board said and where the result is.
+                let mut failed = check.clone();
+                failed.provider = notice.provider;
+                failed.status = CheckStatus::Failed;
+                failed.overridable = false;
+                failed.line = check_line(&failed.name, failed.provider, failed.status, None);
+                failed.detail = detail.clone();
+                failed.url = url.clone();
+                returned = Some((*notice, failed));
                 break;
             }
-            Happened::Failed { returned_to: None } => {
+            Happened::Failed {
+                returned_to: None,
+                detail,
+                url,
+            } => {
                 check.status = CheckStatus::Failed;
                 check.overridable = true;
                 check.line = check_line(&check.name, check.provider, check.status, None);
+                check.detail = detail.clone();
+                // The failing run's result replaces the earlier link; a
+                // notice without one leaves what the card had.
+                if url.is_some() {
+                    check.url = url.clone();
+                }
             }
             Happened::Overridden { by } => {
                 check.status = CheckStatus::Overridden;
@@ -617,7 +655,7 @@ pub(crate) fn apply_to_view(
             }
         }
     }
-    let outcome = if let Some(notice) = returned {
+    let outcome = if let Some((notice, failed)) = returned {
         Some(CustomEventOutcome {
             decision: CHECKS_RETURNED.to_string(),
             decided_by: None,
@@ -628,6 +666,7 @@ pub(crate) fn apply_to_view(
             ),
             prompt: None,
             held: None,
+            failed_check: Some(failed),
         })
     } else if waiting.checks.iter().all(|c| !c.overridable) {
         let overridden_by = about.iter().rev().find_map(|n| match &n.happened {
@@ -648,6 +687,7 @@ pub(crate) fn apply_to_view(
             ),
             prompt: None,
             held: None,
+            failed_check: None,
         })
     } else {
         None
@@ -1109,6 +1149,89 @@ mod tests {
             outcome.summary,
             "Returned for changes \u{2014} CI check \u{201C}build\u{201D} failed"
         );
+        // The prose reply beside the notice says "Open the result"; the
+        // receipt keeps what the board said and where the result is.
+        assert_eq!(
+            outcome.failed_check,
+            Some(GateCheck {
+                name: "build".into(),
+                provider: CheckProvider::Ci,
+                status: CheckStatus::Failed,
+                url: Some("https://forge.example/acme/app/actions/runs/413".into()),
+                line: "build (CI) \u{2014} failed".into(),
+                overridable: false,
+                detail: Some("lint: failure".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_failure_that_could_not_go_back_says_why_on_the_check() {
+        let rows = settle(vec![notice_row(
+            "$f",
+            SPEAKER,
+            CHECK_FAILED_TYPE,
+            failed_held(),
+        )]);
+        let check = &pending(&rows[0]).checks[1];
+        assert_eq!(check.detail.as_deref(), Some("0.62 is under 0.8"));
+        assert_eq!(check.url, None, "the corpus's failure has no result link");
+
+        let mut with_link = failed_held();
+        with_link["check"]["url"] = json!("https://witness.example/runs/9");
+        let rows = settle(vec![notice_row(
+            "$f",
+            SPEAKER,
+            CHECK_FAILED_TYPE,
+            with_link,
+        )]);
+        assert_eq!(
+            pending(&rows[0]).checks[1].url.as_deref(),
+            Some("https://witness.example/runs/9")
+        );
+    }
+
+    #[test]
+    fn a_failures_link_goes_through_safe_url_and_its_detail_is_bounded() {
+        for bad in [
+            json!("http://forge.example/runs/1"),
+            json!("javascript:alert(1)"),
+            json!("https://forge.example/\u{202E}gnp.exe"),
+            json!(42),
+        ] {
+            let mut c = failed_returned();
+            c["check"]["url"] = bad.clone();
+            let rows = settle(vec![notice_row("$f", SPEAKER, CHECK_FAILED_TYPE, c)]);
+            let check = receipt(&rows[0]).failed_check.expect("the check");
+            assert_eq!(check.url, None, "{bad} reached a host as a link");
+        }
+
+        let mut c = failed_returned();
+        c["check"]["detail"] = json!("d".repeat(FIELD_VALUE_MAX_CHARS + 20));
+        let rows = settle(vec![notice_row("$f", SPEAKER, CHECK_FAILED_TYPE, c)]);
+        let detail = receipt(&rows[0]).failed_check.unwrap().detail.unwrap();
+        assert_eq!(detail.chars().count(), FIELD_VALUE_MAX_CHARS + 1);
+
+        for nothing in [json!("   "), json!({ "text": "x" }), json!(null)] {
+            let mut c = failed_returned();
+            c["check"]["detail"] = nothing;
+            let rows = settle(vec![notice_row("$f", SPEAKER, CHECK_FAILED_TYPE, c)]);
+            assert_eq!(receipt(&rows[0]).failed_check.unwrap().detail, None);
+        }
+    }
+
+    #[test]
+    fn only_a_card_sent_back_carries_a_failed_check() {
+        let rows = settle(vec![notice_row(
+            "$o",
+            SPEAKER,
+            CHECK_OVERRIDDEN_TYPE,
+            overridden(),
+        )]);
+        let outcome = receipt(&rows[0]);
+        assert_eq!(outcome.failed_check, None);
+        let json = serde_json::to_value(&outcome).unwrap();
+        assert!(json.get("failedCheck").is_none(), "{json}");
     }
 
     #[test]

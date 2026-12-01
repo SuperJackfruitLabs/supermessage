@@ -28,6 +28,19 @@ to v0.1.2 predate this file.
   percent-encoding or as a number, or anything but letters, digits, dots and hyphens in the site
   name. A preview with such a link can't be approved from the app; such a link on a card or a
   check result is not offered.
+- An agent's turn card now says what kind of thing each tool did and which files it touched, in a
+  quieter line under the tool ("edit · src/a.rs, src/b.rs +2 more"). Until now that was shown only
+  while the turn ran, so once it finished the record no longer said which files a tool touched.
+  The paths are shown as the agent sent them, three at most, with a count of the rest. This applies
+  on iOS, Android and desktop.
+- A failed turn's card now names the harness that ran it, and says "Trying again may help." or
+  "Trying again won't help." when AgentPod said which. When it did not say, the card says nothing
+  about retrying. This applies on iOS, Android and desktop.
+- When a failed check sends a card back, the card of overdue checks now keeps what the board said
+  about the check ("lint: failure") and an "Open the result" link, as the reply beside it does. A
+  failed check on a card still waiting shows them too. The link opens only an `https://` address.
+  On desktop, a check's result link is offered for the first time. This applies on iOS, Android
+  and desktop.
 
 ## v0.1.10 — 2026-12-01
 

@@ -28,6 +28,25 @@ private let codeLikeLabels: Set<String> = [
 @MainActor
 @ViewBuilder
 private func fieldValue(_ field: CustomEventField) -> some View {
+    if let detail = field.detail {
+        // A quieter line under the value, worded by the core: a turn's tool
+        // kind and the paths it touched, verbatim, the fourth on counted.
+        VStack(alignment: .leading, spacing: 2) {
+            fieldValueText(field)
+            Text(verbatim: detail)
+                .font(.system(.footnote, design: .monospaced))
+                .foregroundStyle(Theme.contentMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("field-detail")
+        }
+    } else {
+        fieldValueText(field)
+    }
+}
+
+@MainActor
+@ViewBuilder
+private func fieldValueText(_ field: CustomEventField) -> some View {
     if codeLikeLabels.contains(field.label.lowercased()) {
         Text(field.value).font(Theme.code)
     } else {
@@ -152,7 +171,7 @@ struct CustomEventCard: View {
             receiptCard(
                 outcome: outcome.summary, at: nil, headline: outcome.prompt, fields: fields,
                 reasoning: reasoning, newerVersion: newerVersion, link: link, awaitingBoard: false,
-                held: outcome.held)
+                held: outcome.held, failedCheck: outcome.failedCheck)
                 .transition(receiptTransition)
         } else if let decision {
             // Pending and its receipt share one slot, so the change between
@@ -355,7 +374,7 @@ struct CustomEventCard: View {
     private func receiptCard(
         outcome: String, at: Date?, headline: String?, fields: [CustomEventField],
         reasoning: String?, newerVersion: Bool, link: String?, awaitingBoard: Bool,
-        held: GateHold? = nil
+        held: GateHold? = nil, failedCheck: GateCheck? = nil
     ) -> some View {
         let digest = FieldDigest(fields: fields, prompt: headline ?? "")
         return VStack(alignment: .leading, spacing: 8) {
@@ -379,6 +398,11 @@ struct CustomEventCard: View {
             if let held {
                 // Approved, and held until its release time (`core::gate_release`).
                 HeldApproval(held: held, onDecide: onDecide)
+            }
+            if let failedCheck {
+                // The check that sent the card back: what the board said
+                // about it, and where its result is (`core::gate_checks`).
+                CheckResult(check: failedCheck)
             }
             summary(digest)
             details(digest.rest)
@@ -1159,9 +1183,51 @@ private struct CheckLines: View {
                                 .accessibilityIdentifier("decision-check-link")
                         }
                     }
+                    if let detail = check.detail {
+                        // What the board said when it failed.
+                        CheckDetail(detail: detail)
+                    }
                 }
             }
             .accessibilityIdentifier("decision-checks")
+        }
+    }
+}
+
+/// What the board said about a failed check — "lint: failure" — drawn under
+/// its line or its receipt. The sender's text, so verbatim.
+private struct CheckDetail: View {
+    let detail: String
+
+    var body: some View {
+        Text(verbatim: detail)
+            .font(.footnote)
+            .foregroundStyle(Theme.contentMuted)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("decision-check-detail")
+    }
+}
+
+/// The check that sent a card of overdue checks back, on its receipt: what
+/// the board said about it and a link to its result. The receipt's own line
+/// already names the check, so its line is not said again. `url` passed the
+/// core's `safe_url` (`https://`, printable ASCII) before it got here.
+private struct CheckResult: View {
+    let check: GateCheck
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let detail = check.detail {
+                CheckDetail(detail: detail)
+            }
+            if let url = check.url.flatMap({ URL(string: $0) }) {
+                Link(destination: url) {
+                    Label("Open the result", systemImage: "arrow.up.forward.square")
+                        .font(.footnote)
+                }
+                .accessibilityIdentifier("decision-check-link")
+            }
         }
     }
 }
@@ -1382,6 +1448,53 @@ struct GateAnswer {
         CustomEventCard(
             view: PreviewFixtures.cardWithReasoning, label: "Turn",
             eventType: "dev.agentpod.turn.v1", senderName: "Atlas — Platform")
+    }
+}
+
+// A turn's record whose tools said their kind and the paths they touched: a
+// quieter line under each row, worded by the core, the fourth path on counted.
+#Preview("Turn with touched paths") {
+    PreviewGround(width: 360) {
+        CustomEventCard(
+            view: .rendered(
+                fields: [
+                    CustomEventField(label: "Did", value: "3 things, 1 failed"),
+                    CustomEventField(
+                        label: "completed", value: "Read the config",
+                        detail: "read · src/config.ts"),
+                    CustomEventField(
+                        label: "completed", value: "Edit the parser",
+                        detail: "edit · crates/core/src/parse.rs, crates/core/src/lib.rs:12, "
+                            + "docs/parser.md +2 more"),
+                    CustomEventField(label: "failed", value: "cargo test -p core", detail: "execute"),
+                ],
+                reasoning: nil, newerVersion: false, decision: nil, link: nil, outcome: nil),
+            label: "Turn", eventType: "dev.agentpod.turn.v1", senderName: "Atlas — Platform")
+    }
+}
+
+// A card of overdue checks a failed check sent back: the receipt, what the
+// board said about the check, and a link to its result.
+#Preview("Checks returned with the result") {
+    PreviewGround(width: 360) {
+        CustomEventCard(
+            view: .rendered(
+                fields: [
+                    CustomEventField(label: "Card", value: "Ship the sign-in page"),
+                    CustomEventField(label: "Stage", value: "review"),
+                ],
+                reasoning: nil, newerVersion: false, decision: nil, link: nil,
+                outcome: CustomEventOutcome(
+                    decision: "returned", decidedBy: nil,
+                    summary: "Returned for changes — CI check “build” failed",
+                    prompt: "Checks overdue on “Ship the sign-in page”",
+                    failedCheck: GateCheck(
+                        name: "build", provider: .ci, status: .failed,
+                        url: "https://forge.example/acme/app/actions/runs/413",
+                        line: "build (CI) — failed", overridable: false,
+                        detail: "lint: failure"))),
+            label: "Checks overdue", eventType: "dev.agentpod.checks.waiting.v2",
+            senderName: "Superpipeline — Delivery")
     }
 }
 

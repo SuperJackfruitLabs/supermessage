@@ -20,6 +20,7 @@
 
   import DispatchCard from "./DispatchCard.svelte";
   import DispatchCardFrame from "./DispatchCardFrame.svelte";
+  import { dispatchCardChecksReturned, dispatchCardTurnWithPaths } from "$lib/fixtures";
 
   const item = message({ id: "card-1", timestampMs: 1_700_000_000_000 }).item;
   const formatTime = () => "14:02";
@@ -162,6 +163,59 @@
           {item}
           onDecide={() => Promise.resolve(true)}
           {formatTime}
+        />
+      </DispatchCardFrame>
+  {/snippet}
+</Story>
+
+<!--
+  A turn's record whose tools said their kind and the paths they touched: a
+  muted line under each row, worded by the core, the fourth path on counted.
+-->
+<Story
+  name="Turn with touched paths"
+  play={async ({ canvasElement }) => {
+    await settled(() => canvasElement.querySelectorAll("[data-testid='field-detail']")[2]);
+    const details = canvasElement.querySelectorAll("[data-testid='field-detail']");
+    if (details.length !== 3) throw new Error(`expected three detail lines, found ${details.length}`);
+    if (!details[1].textContent?.includes("+2 more")) throw new Error("the paths past the third were not counted");
+  }}
+>
+  {#snippet template()}
+      <DispatchCardFrame>
+        <DispatchCard
+          view={dispatchCardTurnWithPaths}
+          decision={null}
+          {item}
+          onDecide={() => Promise.resolve(true)}
+          {formatTime}
+        />
+      </DispatchCardFrame>
+  {/snippet}
+</Story>
+
+<!--
+  A card of overdue checks that a failed check sent back: the receipt, what
+  the board said about the check, and a link to its result, handed to the
+  container to open.
+-->
+<Story
+  name="Checks returned with the result"
+  play={async ({ canvasElement }) => {
+    await settled(() => canvasElement.querySelector("[data-testid='check-detail']"));
+    const link = await settled(() => canvasElement.querySelector("[data-testid='check-link']"));
+    if (link.textContent?.trim() !== "Open the result ↗") throw new Error("the result's link is not offered");
+  }}
+>
+  {#snippet template()}
+      <DispatchCardFrame>
+        <DispatchCard
+          view={dispatchCardChecksReturned}
+          decision={null}
+          {item}
+          onDecide={() => Promise.resolve(true)}
+          {formatTime}
+          onOpenLink={() => {}}
         />
       </DispatchCardFrame>
   {/snippet}

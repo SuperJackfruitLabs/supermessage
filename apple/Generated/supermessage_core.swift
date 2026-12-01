@@ -1990,17 +1990,31 @@ public func FfiConverterTypeCustomEventDecisionOption_lower(_ value: CustomEvent
 
 
 /**
- * One labelled row on a card. Both halves are display text.
+ * One labelled row on a card. Every part is display text.
  */
 public struct CustomEventField {
     public var label: String
     public var value: String
+    /**
+     * A quieter line under the row, when the renderer has one: a turn's tool
+     * kind and the paths it touched ("edit · src/a.rs, src/b.rs +2 more").
+     * A host draws it muted beneath the value, as text. `None` for every
+     * other row, and absent from the JSON.
+     */
+    public var detail: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(label: String, value: String) {
+    public init(label: String, value: String, 
+        /**
+         * A quieter line under the row, when the renderer has one: a turn's tool
+         * kind and the paths it touched ("edit · src/a.rs, src/b.rs +2 more").
+         * A host draws it muted beneath the value, as text. `None` for every
+         * other row, and absent from the JSON.
+         */detail: String? = nil) {
         self.label = label
         self.value = value
+        self.detail = detail
     }
 }
 
@@ -2014,12 +2028,16 @@ extension CustomEventField: Equatable, Hashable {
         if lhs.value != rhs.value {
             return false
         }
+        if lhs.detail != rhs.detail {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(label)
         hasher.combine(value)
+        hasher.combine(detail)
     }
 }
 
@@ -2032,13 +2050,15 @@ public struct FfiConverterTypeCustomEventField: FfiConverterRustBuffer {
         return
             try CustomEventField(
                 label: FfiConverterString.read(from: &buf), 
-                value: FfiConverterString.read(from: &buf)
+                value: FfiConverterString.read(from: &buf), 
+                detail: FfiConverterOptionString.read(from: &buf)
         )
     }
 
     public static func write(_ value: CustomEventField, into buf: inout [UInt8]) {
         FfiConverterString.write(value.label, into: &buf)
         FfiConverterString.write(value.value, into: &buf)
+        FfiConverterOptionString.write(value.detail, into: &buf)
     }
 }
 
@@ -2098,6 +2118,15 @@ public struct CustomEventOutcome {
      * back. `None` once it went ahead, was pulled back, or never waited.
      */
     public var held: GateHold?
+    /**
+     * The check whose failure sent a card of overdue checks back
+     * (`crate::gate_checks`, decision `returned`): its line, what the board
+     * said about it (`detail`) and its result's link (`url`, through
+     * [`safe_url`]). A host draws the detail and an "Open the result" link
+     * under the receipt. `None` on every other receipt, and absent from the
+     * JSON.
+     */
+    public var failedCheck: GateCheck?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2127,12 +2156,21 @@ public struct CustomEventOutcome {
          * An approval recorded but held until its release time
          * (`crate::gate_release`): the receipt says until when and offers Pull
          * back. `None` once it went ahead, was pulled back, or never waited.
-         */held: GateHold? = nil) {
+         */held: GateHold? = nil, 
+        /**
+         * The check whose failure sent a card of overdue checks back
+         * (`crate::gate_checks`, decision `returned`): its line, what the board
+         * said about it (`detail`) and its result's link (`url`, through
+         * [`safe_url`]). A host draws the detail and an "Open the result" link
+         * under the receipt. `None` on every other receipt, and absent from the
+         * JSON.
+         */failedCheck: GateCheck? = nil) {
         self.decision = decision
         self.decidedBy = decidedBy
         self.summary = summary
         self.prompt = prompt
         self.held = held
+        self.failedCheck = failedCheck
     }
 }
 
@@ -2155,6 +2193,9 @@ extension CustomEventOutcome: Equatable, Hashable {
         if lhs.held != rhs.held {
             return false
         }
+        if lhs.failedCheck != rhs.failedCheck {
+            return false
+        }
         return true
     }
 
@@ -2164,6 +2205,7 @@ extension CustomEventOutcome: Equatable, Hashable {
         hasher.combine(summary)
         hasher.combine(prompt)
         hasher.combine(held)
+        hasher.combine(failedCheck)
     }
 }
 
@@ -2179,7 +2221,8 @@ public struct FfiConverterTypeCustomEventOutcome: FfiConverterRustBuffer {
                 decidedBy: FfiConverterOptionString.read(from: &buf), 
                 summary: FfiConverterString.read(from: &buf), 
                 prompt: FfiConverterOptionString.read(from: &buf), 
-                held: FfiConverterOptionTypeGateHold.read(from: &buf)
+                held: FfiConverterOptionTypeGateHold.read(from: &buf), 
+                failedCheck: FfiConverterOptionTypeGateCheck.read(from: &buf)
         )
     }
 
@@ -2189,6 +2232,7 @@ public struct FfiConverterTypeCustomEventOutcome: FfiConverterRustBuffer {
         FfiConverterString.write(value.summary, into: &buf)
         FfiConverterOptionString.write(value.prompt, into: &buf)
         FfiConverterOptionTypeGateHold.write(value.held, into: &buf)
+        FfiConverterOptionTypeGateCheck.write(value.failedCheck, into: &buf)
     }
 }
 
@@ -2741,6 +2785,12 @@ public struct GateCheck {
      * reference.
      */
     public var overridable: Bool
+    /**
+     * What the board said about it when it failed — "lint: failure" — from
+     * the hub's failed-check notice, bounded. A host draws it under the
+     * line. `None` until a notice says so, and absent from the JSON.
+     */
+    public var detail: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2762,13 +2812,19 @@ public struct GateCheck {
          * and only for a check pending or failed. Never on a gate.v2, whose
          * checks are over by the time it opens, and which an override could not
          * reference.
-         */overridable: Bool) {
+         */overridable: Bool, 
+        /**
+         * What the board said about it when it failed — "lint: failure" — from
+         * the hub's failed-check notice, bounded. A host draws it under the
+         * line. `None` until a notice says so, and absent from the JSON.
+         */detail: String? = nil) {
         self.name = name
         self.provider = provider
         self.status = status
         self.url = url
         self.line = line
         self.overridable = overridable
+        self.detail = detail
     }
 }
 
@@ -2794,6 +2850,9 @@ extension GateCheck: Equatable, Hashable {
         if lhs.overridable != rhs.overridable {
             return false
         }
+        if lhs.detail != rhs.detail {
+            return false
+        }
         return true
     }
 
@@ -2804,6 +2863,7 @@ extension GateCheck: Equatable, Hashable {
         hasher.combine(url)
         hasher.combine(line)
         hasher.combine(overridable)
+        hasher.combine(detail)
     }
 }
 
@@ -2820,7 +2880,8 @@ public struct FfiConverterTypeGateCheck: FfiConverterRustBuffer {
                 status: FfiConverterTypeCheckStatus.read(from: &buf), 
                 url: FfiConverterOptionString.read(from: &buf), 
                 line: FfiConverterString.read(from: &buf), 
-                overridable: FfiConverterBool.read(from: &buf)
+                overridable: FfiConverterBool.read(from: &buf), 
+                detail: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -2831,6 +2892,7 @@ public struct FfiConverterTypeGateCheck: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.url, into: &buf)
         FfiConverterString.write(value.line, into: &buf)
         FfiConverterBool.write(value.overridable, into: &buf)
+        FfiConverterOptionString.write(value.detail, into: &buf)
     }
 }
 
@@ -10481,6 +10543,12 @@ public struct TurnErrorCard {
      * sender listed none.
      */
     public var attempts: [TurnErrorAttempt]
+    /**
+     * What [`Self::retryable`] says, in the words every host draws:
+     * [`RETRY_MAY_HELP`] or [`RETRY_WONT_HELP`]. `None` when the sender did
+     * not say — nothing is guessed from the kind.
+     */
+    public var retryHint: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -10511,7 +10579,12 @@ public struct TurnErrorCard {
          * for, the rest what the harness fell back to. Consecutive repeats are
          * already folded — see [`TurnErrorAttempt::count`]. Empty when the
          * sender listed none.
-         */attempts: [TurnErrorAttempt]) {
+         */attempts: [TurnErrorAttempt], 
+        /**
+         * What [`Self::retryable`] says, in the words every host draws:
+         * [`RETRY_MAY_HELP`] or [`RETRY_WONT_HELP`]. `None` when the sender did
+         * not say — nothing is guessed from the kind.
+         */retryHint: String? = nil) {
         self.kind = kind
         self.label = label
         self.source = source
@@ -10522,6 +10595,7 @@ public struct TurnErrorCard {
         self.model = model
         self.retryable = retryable
         self.attempts = attempts
+        self.retryHint = retryHint
     }
 }
 
@@ -10559,6 +10633,9 @@ extension TurnErrorCard: Equatable, Hashable {
         if lhs.attempts != rhs.attempts {
             return false
         }
+        if lhs.retryHint != rhs.retryHint {
+            return false
+        }
         return true
     }
 
@@ -10573,6 +10650,7 @@ extension TurnErrorCard: Equatable, Hashable {
         hasher.combine(model)
         hasher.combine(retryable)
         hasher.combine(attempts)
+        hasher.combine(retryHint)
     }
 }
 
@@ -10593,7 +10671,8 @@ public struct FfiConverterTypeTurnErrorCard: FfiConverterRustBuffer {
                 provider: FfiConverterOptionString.read(from: &buf), 
                 model: FfiConverterOptionString.read(from: &buf), 
                 retryable: FfiConverterOptionBool.read(from: &buf), 
-                attempts: FfiConverterSequenceTypeTurnErrorAttempt.read(from: &buf)
+                attempts: FfiConverterSequenceTypeTurnErrorAttempt.read(from: &buf), 
+                retryHint: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -10608,6 +10687,7 @@ public struct FfiConverterTypeTurnErrorCard: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.model, into: &buf)
         FfiConverterOptionBool.write(value.retryable, into: &buf)
         FfiConverterSequenceTypeTurnErrorAttempt.write(value.attempts, into: &buf)
+        FfiConverterOptionString.write(value.retryHint, into: &buf)
     }
 }
 
@@ -18099,6 +18179,30 @@ fileprivate struct FfiConverterOptionTypeGateAnswersV2: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeGateAnswersV2.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeGateCheck: FfiConverterRustBuffer {
+    typealias SwiftType = GateCheck?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeGateCheck.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeGateCheck.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

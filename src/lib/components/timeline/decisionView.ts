@@ -202,6 +202,16 @@ export function checkLines(decision: CustomEventDecision): string[] {
   return (decision.checksWaiting?.checks ?? decision.gateV2?.checks ?? []).map((c) => c.line);
 }
 
+/**
+ * The same checks whole, for what is drawn under each line: what the board said about a failed
+ * one (`detail`) and its result's link (`url`, already through the core's `safe_url`).
+ */
+export function decisionChecks(
+  decision: CustomEventDecision,
+): NonNullable<CustomEventDecision["checksWaiting"]>["checks"] {
+  return decision.checksWaiting?.checks ?? decision.gateV2?.checks ?? [];
+}
+
 /** "25 min", "3 h", "6 d" — the core's own words for a span (`core::gate_release`). */
 function span(ms: number): string {
   const minutes = Math.floor(ms / 60_000);
