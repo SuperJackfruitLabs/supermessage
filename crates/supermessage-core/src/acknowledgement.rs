@@ -234,6 +234,8 @@ mod tests {
             read_by: vec![],
             editable: false,
             membership_subject: None,
+            thread_root: None,
+            thread_replies: None,
         })
     }
 

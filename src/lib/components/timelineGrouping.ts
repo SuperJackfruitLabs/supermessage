@@ -72,6 +72,8 @@ export type TimelineDisplayRow =
       isLongRead: boolean;
       hidesQuote: boolean;
       showsRuntime: boolean;
+      /** What to say about the item's thread, worded by the core; `null` outside any thread. */
+      threadNote?: string | null;
     }
   | { type: "membershipGroup"; key: string; items: TimelineItem[]; text: string }
   /**
@@ -262,6 +264,7 @@ export function groupTimelineItems(
       isLongRead: row.isLongRead ?? false,
       hidesQuote: row.hidesQuote ?? false,
       showsRuntime: row.showsRuntime ?? false,
+      threadNote: row.threadNote ?? null,
     });
   }
   flushUndecryptable();

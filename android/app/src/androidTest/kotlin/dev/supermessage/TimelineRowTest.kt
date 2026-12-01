@@ -149,6 +149,33 @@ class TimelineRowTest {
         return results.firstOrNull()?.layoutInput?.style?.fontFamily
     }
 
+    /** A message in a thread says so under it, in the core's words; any row kind. */
+    @Test
+    fun aThreadNoteIsDrawnUnderItsMessage() {
+        compose.setContent {
+            Column {
+                TimelineRow(
+                    row = row(view = ItemView.Bubble(muted = false, blocks = paragraph("Yes"), voice = null)).copy(threadNote = "In a thread"),
+                    now = now,
+                )
+                TimelineRow(
+                    row = row(view = ItemView.Image(alt = "a chart", width = 100uL, height = 50uL, caption = null)).copy(threadNote = "2 replies in a thread"),
+                    now = now,
+                )
+            }
+        }
+        compose.onNodeWithText("In a thread").assertIsDisplayed()
+        compose.onNodeWithText("2 replies in a thread").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMessageOutsideAnyThreadHasNoNote() {
+        compose.setContent {
+            TimelineRow(row = row(view = ItemView.Bubble(muted = false, blocks = paragraph("hello"), voice = null)), now = now)
+        }
+        compose.onNodeWithTag("thread-note").assertDoesNotExist()
+    }
+
     /**
      * Defect 2 (Task 5): `SupermessageTheme.typography.body` (serif, "what
      * an agent wrote") and `.own` (sans, "what the operator wrote") were

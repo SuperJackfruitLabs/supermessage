@@ -9069,6 +9069,20 @@ public struct TimelineItemDto {
      * been invited (issue #67).
      */
     public var membershipSubject: String?
+    /**
+     * The thread this message is a reply in: its root's event id. `None`
+     * for a message in the main timeline, and for a thread's root itself.
+     */
+    public var threadRoot: String?
+    /**
+     * How many replies the thread this message roots has. The homeserver's
+     * count when the root arrives; after that the SDK's event cache
+     * replaces it with the replies this device holds, as they sync and as
+     * they are redacted, so after a gap in sync it can read lower than the
+     * homeserver's. `None` for a message that roots no thread, and for one
+     * whose replies have all been redacted.
+     */
+    public var threadReplies: UInt32?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9212,7 +9226,19 @@ public struct TimelineItemDto {
          * Distinct from `sender`: an invite, a ban or a removal is sent by
          * someone else, and naming the sender told the room the wrong person had
          * been invited (issue #67).
-         */membershipSubject: String?) {
+         */membershipSubject: String?, 
+        /**
+         * The thread this message is a reply in: its root's event id. `None`
+         * for a message in the main timeline, and for a thread's root itself.
+         */threadRoot: String? = nil, 
+        /**
+         * How many replies the thread this message roots has. The homeserver's
+         * count when the root arrives; after that the SDK's event cache
+         * replaces it with the replies this device holds, as they sync and as
+         * they are redacted, so after a gap in sync it can read lower than the
+         * homeserver's. `None` for a message that roots no thread, and for one
+         * whose replies have all been redacted.
+         */threadReplies: UInt32? = nil) {
         self.id = id
         self.eventId = eventId
         self.kind = kind
@@ -9234,6 +9260,8 @@ public struct TimelineItemDto {
         self.readBy = readBy
         self.editable = editable
         self.membershipSubject = membershipSubject
+        self.threadRoot = threadRoot
+        self.threadReplies = threadReplies
     }
 }
 
@@ -9304,6 +9332,12 @@ extension TimelineItemDto: Equatable, Hashable {
         if lhs.membershipSubject != rhs.membershipSubject {
             return false
         }
+        if lhs.threadRoot != rhs.threadRoot {
+            return false
+        }
+        if lhs.threadReplies != rhs.threadReplies {
+            return false
+        }
         return true
     }
 
@@ -9329,6 +9363,8 @@ extension TimelineItemDto: Equatable, Hashable {
         hasher.combine(readBy)
         hasher.combine(editable)
         hasher.combine(membershipSubject)
+        hasher.combine(threadRoot)
+        hasher.combine(threadReplies)
     }
 }
 
@@ -9360,7 +9396,9 @@ public struct FfiConverterTypeTimelineItemDto: FfiConverterRustBuffer {
                 reactions: FfiConverterSequenceTypeReactionDto.read(from: &buf), 
                 readBy: FfiConverterSequenceString.read(from: &buf), 
                 editable: FfiConverterBool.read(from: &buf), 
-                membershipSubject: FfiConverterOptionString.read(from: &buf)
+                membershipSubject: FfiConverterOptionString.read(from: &buf), 
+                threadRoot: FfiConverterOptionString.read(from: &buf), 
+                threadReplies: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
 
@@ -9386,6 +9424,8 @@ public struct FfiConverterTypeTimelineItemDto: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.readBy, into: &buf)
         FfiConverterBool.write(value.editable, into: &buf)
         FfiConverterOptionString.write(value.membershipSubject, into: &buf)
+        FfiConverterOptionString.write(value.threadRoot, into: &buf)
+        FfiConverterOptionUInt32.write(value.threadReplies, into: &buf)
     }
 }
 
@@ -9556,6 +9596,13 @@ public struct TimelineRow {
      * above settles as if it were absent; a host leaves it undrawn.
      */
     public var hidden: Bool
+    /**
+     * What to say about this message's thread, under it: "In a thread" for
+     * a reply in one, "3 replies in a thread" for a thread's root. `None`
+     * outside any thread. Threads are shown in the main timeline for now;
+     * see [`crate::item_view::thread_note`].
+     */
+    public var threadNote: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9678,7 +9725,13 @@ public struct TimelineRow {
          * Whether the reader hid this event on this device
          * (`crate::hidden_events`). The row stays in the list, and the grouping
          * above settles as if it were absent; a host leaves it undrawn.
-         */hidden: Bool = false) {
+         */hidden: Bool = false, 
+        /**
+         * What to say about this message's thread, under it: "In a thread" for
+         * a reply in one, "3 replies in a thread" for a thread's root. `None`
+         * outside any thread. Threads are shown in the main timeline for now;
+         * see [`crate::item_view::thread_note`].
+         */threadNote: String? = nil) {
         self.item = item
         self.view = view
         self.senderName = senderName
@@ -9698,6 +9751,7 @@ public struct TimelineRow {
         self.showsRuntime = showsRuntime
         self.membership = membership
         self.hidden = hidden
+        self.threadNote = threadNote
     }
 }
 
@@ -9762,6 +9816,9 @@ extension TimelineRow: Equatable, Hashable {
         if lhs.hidden != rhs.hidden {
             return false
         }
+        if lhs.threadNote != rhs.threadNote {
+            return false
+        }
         return true
     }
 
@@ -9785,6 +9842,7 @@ extension TimelineRow: Equatable, Hashable {
         hasher.combine(showsRuntime)
         hasher.combine(membership)
         hasher.combine(hidden)
+        hasher.combine(threadNote)
     }
 }
 
@@ -9814,7 +9872,8 @@ public struct FfiConverterTypeTimelineRow: FfiConverterRustBuffer {
                 hidesQuote: FfiConverterBool.read(from: &buf), 
                 showsRuntime: FfiConverterBool.read(from: &buf), 
                 membership: FfiConverterOptionTypeMembershipPlacement.read(from: &buf), 
-                hidden: FfiConverterBool.read(from: &buf)
+                hidden: FfiConverterBool.read(from: &buf), 
+                threadNote: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -9838,6 +9897,7 @@ public struct FfiConverterTypeTimelineRow: FfiConverterRustBuffer {
         FfiConverterBool.write(value.showsRuntime, into: &buf)
         FfiConverterOptionTypeMembershipPlacement.write(value.membership, into: &buf)
         FfiConverterBool.write(value.hidden, into: &buf)
+        FfiConverterOptionString.write(value.threadNote, into: &buf)
     }
 }
 

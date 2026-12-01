@@ -87,6 +87,12 @@ describe("groupTimelineItems", () => {
     expect(rows[1]).toMatchObject({ isAgent: false, isLongRead: false, hidesQuote: false, showsRuntime: false });
   });
 
+  it("carries the core's thread note, null outside any thread", () => {
+    const rows = groupTimelineItems([{ ...message("a"), threadNote: "2 replies in a thread" } as never, message("b")]);
+    expect(rows[0]).toMatchObject({ threadNote: "2 replies in a thread" });
+    expect(rows[1]).toMatchObject({ threadNote: null });
+  });
+
   it("passes non-membership items through unchanged, keyed on their own id and shape", () => {
     const msg = message("msg1");
     const rows = groupTimelineItems([msg]);
@@ -264,9 +270,9 @@ describe("groupTimelineItems", () => {
     const items = [message("msg1"), dateDivider("d1"), message("msg2")];
     const rows = groupTimelineItems(items);
     expect(rows).toEqual([
-      { type: "item", key: "msg1:0", item: items[0]!.item, view: items[0]!.view, canReplyOrReact: true, replyQuote: null, senderName: "@someone:example.org", senderShort: "@someone:example.org", senderInitial: "?", replyPreview: null, continuesRun: false, endsRun: false, isAgent: false, isLongRead: false, hidesQuote: false, showsRuntime: false },
-      { type: "item", key: "d1:0", item: items[1]!.item, view: items[1]!.view, canReplyOrReact: true, replyQuote: null, senderName: "@someone:example.org", senderShort: "@someone:example.org", senderInitial: "?", replyPreview: null, continuesRun: false, endsRun: false, isAgent: false, isLongRead: false, hidesQuote: false, showsRuntime: false },
-      { type: "item", key: "msg2:0", item: items[2]!.item, view: items[2]!.view, canReplyOrReact: true, replyQuote: null, senderName: "@someone:example.org", senderShort: "@someone:example.org", senderInitial: "?", replyPreview: null, continuesRun: false, endsRun: false, isAgent: false, isLongRead: false, hidesQuote: false, showsRuntime: false },
+      { type: "item", key: "msg1:0", item: items[0]!.item, view: items[0]!.view, canReplyOrReact: true, replyQuote: null, senderName: "@someone:example.org", senderShort: "@someone:example.org", senderInitial: "?", replyPreview: null, continuesRun: false, endsRun: false, isAgent: false, isLongRead: false, hidesQuote: false, showsRuntime: false, threadNote: null },
+      { type: "item", key: "d1:0", item: items[1]!.item, view: items[1]!.view, canReplyOrReact: true, replyQuote: null, senderName: "@someone:example.org", senderShort: "@someone:example.org", senderInitial: "?", replyPreview: null, continuesRun: false, endsRun: false, isAgent: false, isLongRead: false, hidesQuote: false, showsRuntime: false, threadNote: null },
+      { type: "item", key: "msg2:0", item: items[2]!.item, view: items[2]!.view, canReplyOrReact: true, replyQuote: null, senderName: "@someone:example.org", senderShort: "@someone:example.org", senderInitial: "?", replyPreview: null, continuesRun: false, endsRun: false, isAgent: false, isLongRead: false, hidesQuote: false, showsRuntime: false, threadNote: null },
     ]);
   });
 });

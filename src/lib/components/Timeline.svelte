@@ -2121,6 +2121,20 @@
                 <LogLine text={view.text} />
               <!-- view.render === "none": deliberately silent, see `core::item_view`. -->
             {/if}
+            {#if row.threadNote && view.render !== "none"}
+              <!--
+                Threads are drawn in the main timeline for now: a reply in one
+                says so, and a thread's root says how many replies it has
+                (core::item_view::thread_note). Under any row, as on iOS and
+                Android: a card or a placeholder can be in a thread too.
+              -->
+              <p
+                class="pb-1.5 font-sans text-meta text-content-muted {item.isOwn ? 'text-right' : ''}"
+                data-testid="thread-note"
+              >
+                {row.threadNote}
+              </p>
+            {/if}
           {/if}
         </div>
       {/snippet}

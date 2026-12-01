@@ -325,6 +325,17 @@
   } as TimelineRow;
   const longRows: TimelineRow[] = [ends(mine("l0", -60_000, "Write up the migration.")), longRow];
 
+  /**
+   * A thread, drawn in the main timeline: its root says how many replies it
+   * has, and each reply says it is in a thread. Worded by the core.
+   */
+  const inThread: TimelineRow[] = [
+    { ...agent(atlas("t1", 0, "Shall I ship the release?")), threadNote: "2 replies in a thread" },
+    { ...mira("t2", 60_000, "Yes, once the 16KB device passes."), threadNote: "In a thread" },
+    { ...agent(atlas("t3", 2 * 60_000, "Passed. Shipping.")), threadNote: "In a thread" },
+    mira("t4", 5 * 60_000, "Unrelated: lunch?"),
+  ];
+
   const underParent: TimelineRow[] = [
     agent(atlas("u1", 0, "Ship it.")),
     {
@@ -896,6 +907,23 @@
   {#snippet template()}
     <div class="flex h-[460px] w-[760px] flex-col bg-surface">
       <Timeline roomId={ROOM} store={seededStore(underParent)} />
+    </div>
+  {/snippet}
+</Story>
+
+<!-- A thread in the main timeline: the root counts its replies, each reply says it is in one. -->
+<Story
+  name="A thread in the main timeline"
+  play={async ({ canvasElement }) => {
+    const root = canvasElement as HTMLElement;
+    await settled(() => (cardEls(root).length >= inThread.length ? root : null), 4000, "the rows");
+    const notes = [...root.querySelectorAll("[data-testid='thread-note']")].map((n) => n.textContent?.trim());
+    if (notes.join("|") !== "2 replies in a thread|In a thread|In a thread") throw new Error(`notes were ${notes.join("|")}`);
+  }}
+>
+  {#snippet template()}
+    <div class="flex h-[420px] w-[760px] flex-col bg-surface">
+      <Timeline roomId={ROOM} store={seededStore(inThread)} />
     </div>
   {/snippet}
 </Story>

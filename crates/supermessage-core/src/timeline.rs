@@ -179,6 +179,8 @@
 //! misaimed `Remove` inside the SDK would still delete a real message.
 
 use crate::event::{CoreEvent, EventSink};
+use matrix_sdk::room::reply::{EnforceThread, Reply};
+use matrix_sdk::ruma::events::room::message::{AddMentions, ReplyWithinThread};
 
 use std::collections::HashSet;
 use std::pin::Pin;
@@ -424,6 +426,8 @@ pub fn project_item_parts(
         sender_avatar: sender_avatar.map(str::to_string),
         editable,
         membership_subject: None,
+        thread_root: None,
+        thread_replies: None,
         body: body.map(str::to_string),
         formatted_body: formatted_body.map(str::to_string),
         media,
@@ -1777,6 +1781,12 @@ fn project_event_item(
     let timestamp_ms = timestamp_to_millis(event.timestamp());
     let is_own = event.sender() == own_user;
     let send_state = event.send_state().map(send_state_name);
+    let thread_root = event.content().thread_root().map(|id| id.to_string());
+    let thread_replies = event
+        .content()
+        .thread_summary()
+        .map(|summary| summary.num_replies)
+        .filter(|n| *n > 0);
     let reply_to = reply_to_dto(event.content());
     let edited = message.is_some_and(|m| m.is_edited());
     let reaction_entries = reaction_entries(event.content().reactions());
@@ -1827,7 +1837,17 @@ fn project_event_item(
         read_by,
     );
     dto.membership_subject = membership_subject;
+    dto.thread_root = thread_root;
+    dto.thread_replies = thread_replies;
     dto
+}
+
+/// Whether an event's `m.in_reply_to` is only its thread's fallback: a
+/// thread relation marked `is_falling_back: true`. The spec's default for a
+/// missing flag is `false`, a quote the sender meant.
+fn is_thread_fallback(event: &serde_json::Value) -> bool {
+    let relates_to = &event["content"]["m.relates_to"];
+    relates_to["rel_type"] == "m.thread" && relates_to["is_falling_back"] == true
 }
 
 /// Project an SDK virtual item (date divider, read marker, timeline start)
@@ -1884,7 +1904,21 @@ pub fn project_item(item: &TimelineItem, own_user: &UserId) -> Option<TimelineRo
     Some(match item.kind() {
         TimelineItemKind::Event(event) => {
             let dto = project_event_item(item, event, own_user);
-            row_from_parts(dto, event.original_json(), own_user)
+            let mut row = row_from_parts(dto, event.original_json(), own_user);
+            // A thread-aware client also quotes the thread's previous message,
+            // marked as a fallback for clients that do not know threads. Drawn
+            // as a quote it named a message the sender never replied to, so
+            // the quote is not drawn; `reply_to` stays, for what reads it
+            // (a transcript finding its voice note).
+            if row.item.thread_root.is_some()
+                && event
+                    .original_json()
+                    .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
+                    .is_some_and(|json| is_thread_fallback(&json))
+            {
+                row.reply_quote = None;
+            }
+            row
         }
         TimelineItemKind::Virtual(virtual_item) => {
             TimelineRow::new(project_virtual_item(item, virtual_item))
@@ -2905,10 +2939,46 @@ impl FocusedTimeline {
             EventId::parse(in_reply_to).map_err(|e| CoreError::Protocol(e.to_string()))?;
         let timeline = self.active_timeline_for(room_id)?;
         let content = RoomMessageEventContentWithoutRelation::text_markdown(body);
-        timeline
-            .send_reply(content, event_id)
-            .await
-            .map_err(|e| CoreError::Protocol(e.to_string()))?;
+        // A reply to a message inside a thread is a reply within that
+        // thread. `Timeline::send_reply` forwards the thread but marks the
+        // quote a fallback (`is_falling_back: true`), the form a client that
+        // does not know threads sends, and thread-aware clients — this one
+        // included — then draw no quote. So that case is built here.
+        // Decided from the event itself: one that has scrolled out of the
+        // loaded timeline, or a timeline rebuilt since, is looked up in the
+        // event cache or on the homeserver (`make_reply_event` would fetch it
+        // the same way).
+        let in_thread = match timeline.item_by_event_id(&event_id).await {
+            Some(item) => item.content().thread_root().is_some(),
+            None => timeline
+                .room()
+                .load_or_fetch_event(&event_id, None)
+                .await
+                .ok()
+                .and_then(|event| event.raw().deserialize_as::<serde_json::Value>().ok())
+                .is_some_and(|json| json["content"]["m.relates_to"]["rel_type"] == "m.thread"),
+        };
+        if in_thread {
+            let reply = Reply {
+                event_id,
+                enforce_thread: EnforceThread::Threaded(ReplyWithinThread::Yes),
+                add_mentions: AddMentions::Yes,
+            };
+            let content = timeline
+                .room()
+                .make_reply_event(content, reply)
+                .await
+                .map_err(|e| CoreError::Protocol(e.to_string()))?;
+            timeline
+                .send(content.into())
+                .await
+                .map_err(|e| CoreError::Protocol(e.to_string()))?;
+        } else {
+            timeline
+                .send_reply(content, event_id)
+                .await
+                .map_err(|e| CoreError::Protocol(e.to_string()))?;
+        }
         self.note_sent(room_id);
         Ok(())
     }
@@ -7920,6 +7990,362 @@ mod grouping_on_the_wire {
             !values[1].hidden && values[1].continues_run,
             "the run goes on past it"
         );
+    }
+}
+
+/// Threads, shown in the main timeline (stage 1 of the 2026-12-01 feature-gap
+/// update): a reply in a thread says so and drops the quote its sender's
+/// client put in only for clients that do not know threads, and a thread's
+/// root says how many replies it has.
+#[cfg(test)]
+mod thread_tests {
+    use matrix_sdk::ruma::{room_id, user_id};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_test::JoinedRoomBuilder;
+    use serde_json::json;
+
+    use super::*;
+
+    fn event(
+        id: &str,
+        ts: u64,
+        content: serde_json::Value,
+        unsigned: serde_json::Value,
+    ) -> serde_json::Value {
+        json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "sender": "@agent_quill:example.org",
+            "origin_server_ts": ts,
+            "content": content,
+            "unsigned": unsigned,
+        })
+    }
+
+    /// The rows the core projects for a room whose history is `events`.
+    async fn rows(events: Vec<serde_json::Value>) -> Vec<TimelineRow> {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        server
+            .mock_room_messages()
+            .ok(Default::default())
+            .mount()
+            .await;
+        let room_id = room_id!("!r:example.org");
+        let room = server
+            .sync_room(&client, {
+                let mut joined = JoinedRoomBuilder::new(room_id);
+                for e in events {
+                    joined = joined.add_timeline_event(
+                        serde_json::from_value::<matrix_sdk::ruma::serde::Raw<_>>(e).unwrap(),
+                    );
+                }
+                joined
+            })
+            .await;
+        let timeline = build_sdk_timeline(&room).await.unwrap();
+        let own = user_id!("@me:example.org");
+        timeline
+            .items()
+            .await
+            .iter()
+            .filter_map(|item| project_item(item, own))
+            .filter(|row| row.item.event_id.is_some())
+            .collect()
+    }
+
+    fn by_event<'a>(rows: &'a [TimelineRow], id: &str) -> &'a TimelineRow {
+        rows.iter()
+            .find(|row| row.item.event_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("no row for {id}"))
+    }
+
+    fn history() -> Vec<serde_json::Value> {
+        vec![
+            event(
+                "$root",
+                1,
+                json!({ "msgtype": "m.text", "body": "Shall I ship it?" }),
+                json!({ "m.relations": { "m.thread": {
+                    "latest_event": event("$r2", 3, json!({ "msgtype": "m.text", "body": "done" }), json!({})),
+                    "count": 2,
+                    "current_user_participated": false,
+                } } }),
+            ),
+            // What a thread-aware client sends: the thread, plus a quote of
+            // the previous message marked as only a fallback.
+            event(
+                "$r1",
+                2,
+                json!({ "msgtype": "m.text", "body": "Yes", "m.relates_to": {
+                    "rel_type": "m.thread", "event_id": "$root",
+                    "is_falling_back": true, "m.in_reply_to": { "event_id": "$root" },
+                } }),
+                json!({}),
+            ),
+            // A real reply inside the thread: its quote is meant.
+            event(
+                "$r2",
+                3,
+                json!({ "msgtype": "m.text", "body": "done", "m.relates_to": {
+                    "rel_type": "m.thread", "event_id": "$root",
+                    "is_falling_back": false, "m.in_reply_to": { "event_id": "$r1" },
+                } }),
+                json!({}),
+            ),
+            event(
+                "$plain",
+                4,
+                json!({ "msgtype": "m.text", "body": "hello" }),
+                json!({}),
+            ),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_thread_root_says_how_many_replies_it_has() {
+        let rows = rows(history()).await;
+        let root = by_event(&rows, "$root");
+        assert_eq!(root.item.thread_replies, Some(2));
+        assert_eq!(root.item.thread_root, None);
+        assert_eq!(root.thread_note.as_deref(), Some("2 replies in a thread"));
+    }
+
+    /// Mutation seen failing: keeping the fallback quote.
+    #[tokio::test]
+    async fn a_reply_in_a_thread_says_so_and_draws_no_fallback_quote() {
+        let rows = rows(history()).await;
+        let reply = by_event(&rows, "$r1");
+        assert_eq!(reply.item.thread_root.as_deref(), Some("$root"));
+        assert!(reply.reply_quote.is_none(), "the fallback is not a quote");
+        assert_eq!(
+            reply.item.reply_to.as_ref().map(|r| r.event_id.as_str()),
+            Some("$root"),
+            "the relation itself is kept for what reads it"
+        );
+        assert_eq!(reply.thread_note.as_deref(), Some("In a thread"));
+    }
+
+    #[tokio::test]
+    async fn a_real_reply_in_a_thread_keeps_its_quote() {
+        let rows = rows(history()).await;
+        let reply = by_event(&rows, "$r2");
+        assert_eq!(reply.item.thread_root.as_deref(), Some("$root"));
+        assert_eq!(
+            reply.item.reply_to.as_ref().map(|r| r.event_id.as_str()),
+            Some("$r1")
+        );
+        assert!(reply.reply_quote.is_some(), "a meant quote is drawn");
+    }
+
+    #[tokio::test]
+    async fn a_message_outside_any_thread_says_nothing() {
+        let rows = rows(history()).await;
+        let plain = by_event(&rows, "$plain");
+        assert_eq!(plain.item.thread_root, None);
+        assert_eq!(plain.item.thread_replies, None);
+        assert_eq!(plain.thread_note, None);
+    }
+
+    /// The JSON body of every message this client sent to the mock server,
+    /// waiting a little for the send queue.
+    async fn sent_bodies(server: &MatrixMockServer, at_least: usize) -> Vec<serde_json::Value> {
+        for _ in 0..100 {
+            let bodies: Vec<serde_json::Value> = server
+                .server()
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|r| {
+                    r.method.as_str() == "PUT" && r.url.path().contains("/send/m.room.message/")
+                })
+                .filter_map(|r| serde_json::from_slice(&r.body).ok())
+                .collect();
+            if bodies.len() >= at_least {
+                return bodies;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("nothing was sent");
+    }
+
+    /// Replying to a message inside a thread is a reply within that thread:
+    /// a real quote (`is_falling_back: false`), which every thread-aware
+    /// client draws. The SDK's default marks it a fallback, which this client
+    /// (and Element) would then not draw as a quote at all.
+    ///
+    /// Mutation seen failing: sending through `Timeline::send_reply`.
+    #[tokio::test]
+    async fn a_reply_to_a_message_in_a_thread_is_a_reply_within_it() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        server
+            .mock_room_messages()
+            .ok(Default::default())
+            .mount()
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .ok(matrix_sdk::ruma::event_id!("$sent:example.org"))
+            .mount()
+            .await;
+        let room_id = room_id!("!r:example.org");
+        server
+            .sync_room(&client, {
+                let mut joined = JoinedRoomBuilder::new(room_id);
+                for e in history() {
+                    joined = joined.add_timeline_event(
+                        serde_json::from_value::<matrix_sdk::ruma::serde::Raw<_>>(e).unwrap(),
+                    );
+                }
+                joined
+            })
+            .await;
+        struct Quiet;
+        impl crate::event::EventSink for Quiet {
+            fn emit(&self, _: crate::event::CoreEvent) {}
+        }
+        let focused = FocusedTimeline::default();
+        focused
+            .subscribe(&client, room_id.as_str(), std::sync::Arc::new(Quiet))
+            .await
+            .unwrap();
+
+        focused
+            .send_reply(room_id.as_str(), "Agreed", "$r1")
+            .await
+            .unwrap();
+        let sent = sent_bodies(&server, 1).await;
+        let relates = &sent[0]["m.relates_to"];
+        assert_eq!(relates["rel_type"], "m.thread", "{sent:?}");
+        assert_eq!(relates["event_id"], "$root");
+        // Absent is the spec's `false`; ruma leaves it out.
+        assert_ne!(relates["is_falling_back"], true, "{relates}");
+        assert_eq!(relates["m.in_reply_to"]["event_id"], "$r1");
+
+        // A reply to a message in the main timeline starts no thread.
+        focused
+            .send_reply(room_id.as_str(), "Hi", "$plain")
+            .await
+            .unwrap();
+        let sent = sent_bodies(&server, 2).await;
+        let relates = &sent[1]["m.relates_to"];
+        assert!(relates.get("rel_type").is_none(), "{relates}");
+        assert_eq!(relates["m.in_reply_to"]["event_id"], "$plain");
+        focused.clear_and_join().await;
+    }
+
+    /// A message that has scrolled out of the loaded timeline is still
+    /// known to be in a thread: it is looked up, not assumed outside one.
+    ///
+    /// Mutation seen failing: deciding from the loaded items alone.
+    #[tokio::test]
+    async fn a_reply_to_an_unloaded_message_in_a_thread_is_a_reply_within_it() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        server
+            .mock_room_messages()
+            .ok(Default::default())
+            .mount()
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server
+            .mock_room_send()
+            .ok(matrix_sdk::ruma::event_id!("$sent:example.org"))
+            .mount()
+            .await;
+        let old = event(
+            "$old",
+            1,
+            json!({ "msgtype": "m.text", "body": "earlier", "m.relates_to": {
+                "rel_type": "m.thread", "event_id": "$oldroot",
+                "is_falling_back": true, "m.in_reply_to": { "event_id": "$oldroot" },
+            } }),
+            json!({}),
+        );
+        let old = matrix_sdk::deserialized_responses::TimelineEvent::from_plaintext(
+            serde_json::from_value(old).unwrap(),
+        );
+        server
+            .mock_room_event()
+            .match_event_id()
+            .ok(old)
+            .mount()
+            .await;
+        let room_id = room_id!("!r:example.org");
+        server
+            .sync_room(&client, {
+                JoinedRoomBuilder::new(room_id).add_timeline_event(
+                    serde_json::from_value::<matrix_sdk::ruma::serde::Raw<_>>(event(
+                        "$plain",
+                        5,
+                        json!({ "msgtype": "m.text", "body": "hello" }),
+                        json!({}),
+                    ))
+                    .unwrap(),
+                )
+            })
+            .await;
+        struct Quiet;
+        impl crate::event::EventSink for Quiet {
+            fn emit(&self, _: crate::event::CoreEvent) {}
+        }
+        let focused = FocusedTimeline::default();
+        focused
+            .subscribe(&client, room_id.as_str(), std::sync::Arc::new(Quiet))
+            .await
+            .unwrap();
+
+        focused
+            .send_reply(room_id.as_str(), "Agreed", "$old")
+            .await
+            .unwrap();
+        let sent = sent_bodies(&server, 1).await;
+        let relates = &sent[0]["m.relates_to"];
+        assert_eq!(relates["rel_type"], "m.thread", "{relates}");
+        assert_eq!(relates["event_id"], "$oldroot");
+        assert_ne!(relates["is_falling_back"], true, "{relates}");
+        focused.clear_and_join().await;
+    }
+
+    #[test]
+    fn the_note_counts_one_reply_in_the_singular() {
+        assert_eq!(
+            crate::item_view::thread_note(None, Some(1)).as_deref(),
+            Some("1 reply in a thread")
+        );
+        assert_eq!(crate::item_view::thread_note(None, Some(0)), None);
+        assert_eq!(
+            crate::item_view::thread_note(Some("$root"), None).as_deref(),
+            Some("In a thread")
+        );
+    }
+
+    #[test]
+    fn only_a_marked_thread_quote_is_a_fallback() {
+        let fallback = json!({ "content": { "m.relates_to": {
+            "rel_type": "m.thread", "event_id": "$root", "is_falling_back": true,
+            "m.in_reply_to": { "event_id": "$root" } } } });
+        let meant = json!({ "content": { "m.relates_to": {
+            "rel_type": "m.thread", "event_id": "$root", "is_falling_back": false,
+            "m.in_reply_to": { "event_id": "$r1" } } } });
+        let unmarked = json!({ "content": { "m.relates_to": {
+            "rel_type": "m.thread", "event_id": "$root",
+            "m.in_reply_to": { "event_id": "$r1" } } } });
+        let reply =
+            json!({ "content": { "m.relates_to": { "m.in_reply_to": { "event_id": "$x" } } } });
+        assert!(is_thread_fallback(&fallback));
+        assert!(!is_thread_fallback(&meant));
+        assert!(
+            !is_thread_fallback(&unmarked),
+            "the spec's default is not a fallback"
+        );
+        assert!(!is_thread_fallback(&reply));
     }
 }
 

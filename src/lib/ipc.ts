@@ -380,6 +380,10 @@ export interface TimelineItem {
    * membership row is labelled from, so grouping needs nothing extra.
    */
   membershipSubject: string | null;
+  /** The thread this message is a reply in: its root's event id. Absent outside any thread. */
+  threadRoot?: string;
+  /** How many replies the thread this message roots has. Absent when it roots none. */
+  threadReplies?: number;
 }
 
 /** Mirrors `MediaMetaDto` from `src-tauri/src/core/dto.rs`. See {@link TimelineItem.media}. */
@@ -1264,6 +1268,11 @@ export interface TimelineRow {
   membership?: MembershipPlacement;
   /** The reader hid this event on this device: leave the row undrawn. Absent when false. */
   hidden?: boolean;
+  /**
+   * What to say under the message about its thread, worded by the core: "In a
+   * thread", "3 replies in a thread". Absent outside any thread.
+   */
+  threadNote?: string;
   /**
    * For a voice note's transcript notice: the note it transcribes. Absent on
    * every other row, and read by nothing here either — the core draws the
