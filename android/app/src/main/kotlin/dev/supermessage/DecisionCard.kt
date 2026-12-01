@@ -821,10 +821,10 @@ internal fun askedByLine(senderName: String, deadline: String?): String =
  * Every string is plain [Text], never parsed as markdown, with its line
  * breaks kept: a person approves bytes they can see, character for character.
  * A link block's URL already passed the core's `safe_url` (`https://`,
- * printable ASCII), so it may be opened; its label is text.
+ * printable ASCII, a host alone), so it may be opened; its label is text, and the address is drawn under it.
  */
 @Composable
-private fun GatePreviewBlocks(blocks: List<GatePreviewBlock>) {
+internal fun GatePreviewBlocks(blocks: List<GatePreviewBlock>) {
     if (blocks.isEmpty()) return
     val uri = LocalUriHandler.current
     val scheme = MaterialTheme.colorScheme
@@ -850,8 +850,19 @@ private fun GatePreviewBlocks(blocks: List<GatePreviewBlock>) {
                     Text(block.label, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     Text(block.value, style = MaterialTheme.typography.bodyMedium)
                 }
+                // The address is drawn too, in full: the label is the sender's
+                // words, and a reader approving what a card shows must see
+                // where the link goes, not only what it says it is.
                 is GatePreviewBlock.Link -> TextButton(onClick = { uri.openUri(block.url) }) {
-                    Text("${block.label} ↗", style = MaterialTheme.typography.labelMedium)
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text("${block.label} ↗", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            block.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("gate-preview-link-url"),
+                        )
+                    }
                 }
             }
         }

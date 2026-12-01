@@ -1432,6 +1432,10 @@ mod tests {
             "javascript:alert(1)",
             "http://x.example",
             " https://x.example",
+            // Read as one site, opened as another.
+            "https://docs.example.com@evil.example/x",
+            "https://good.example\\@evil.example/",
+            "https://docs.example.com%E3%80%82evil.example/",
         ] {
             let mut link = publishing();
             link["subject"]["preview"]

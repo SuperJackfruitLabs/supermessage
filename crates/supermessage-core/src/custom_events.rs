@@ -550,7 +550,63 @@ pub fn safe_url(raw: &str) -> Option<String> {
     if !raw.chars().all(|c| c.is_ascii_graphic()) {
         return None;
     }
+    // A backslash: WHATWG parsers read it as `/` and RFC 3986 parsers do not,
+    // so `https://good.example\\@evil.example` opens a different host
+    // depending on which platform taps it.
+    if raw.contains('\\') {
+        return None;
+    }
+    // The authority is what a reader takes for "where this goes", so the
+    // host the parser opens must be exactly the host written there. That one
+    // rule refuses credentials before it (`https://docs.example.com@evil.example`),
+    // an empty one a parser fills in from the path (`https:///evil.example`),
+    // a percent-encoded or IDNA-mapped host (`docs.example.com%E3%80%82evil.example`
+    // opens docs.example.com.evil.example), numeric IPv4 shorthand
+    // (`https://2130706433/`) and a rewritten IPv6 literal. Characters RFC 3986
+    // excludes but browsers produce (`|`, `^`, `{`) are left alone in the path,
+    // query and fragment: none of them can change the host.
+    let authority = raw["https://".len()..]
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let parsed = url::Url::parse(raw).ok()?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    let host = parsed.host_str().filter(|h| !h.is_empty())?;
+    let written = written_host(authority);
+    // A domain of letters, digits, dots and hyphens, or a bracketed IPv6
+    // literal: WHATWG allows `,` `;` `&` and more in a domain, and
+    // `good.example,evil.example` reads as two sites.
+    let plain = if written.starts_with('[') {
+        written[1..written.len() - 1]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+    } else {
+        written
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    };
+    if !plain || written.to_ascii_lowercase() != host {
+        return None;
+    }
     Some(raw.to_string())
+}
+
+/// The host part of a URL's authority as written: without a `:port`, and
+/// with an IPv6 literal kept in its brackets, as `url::Url::host_str` gives it.
+fn written_host(authority: &str) -> &str {
+    if authority.starts_with('[') {
+        return authority
+            .find(']')
+            .map_or(authority, |end| &authority[..=end]);
+    }
+    authority
+        .rsplit_once(':')
+        .map_or(authority, |(host, _)| host)
 }
 
 /// Read `content[key]` as a string, one level deep, bounded.
@@ -2648,5 +2704,81 @@ mod gate_tests {
         // If this fails, superpipeline widened GateDecision and the fixture, the hub
         // and this renderer all need the same change in the same release.
         assert_eq!(GATE_OPTION_IDS, ["approve", "request_changes", "reject"]);
+    }
+}
+
+/// What [`safe_url`] lets a host open. A link block on a phone is drawn by its
+/// label, and a reader approves by what a card shows, so the URL must go
+/// where it plainly reads as going: no credentials before the host that make
+/// `https://docs.example.com@evil.example` read as docs.example.com, no
+/// backslash that browsers and Android's parser resolve to different hosts,
+/// no empty authority that a parser fills in from the path.
+#[cfg(test)]
+mod safe_url_tests {
+    use super::safe_url;
+
+    #[test]
+    fn an_ordinary_https_link_passes_unchanged() {
+        for url in [
+            "https://library.example.org/artifacts/a7f3/plan",
+            "https://example.org",
+            "https://example.org:8443/a?b=c&d=%20e#section-2",
+            "https://EXAMPLE.org/Path",
+            "https://192.0.2.7/x",
+            "https://[::1]/x",
+            "https://example.org./x",
+            // What browsers produce and copy: RFC 3986 excludes these, but
+            // none of them can change the host.
+            "https://fonts.example.org/css?family=Roboto|Open+Sans",
+            "https://example.org/search?q=a^b&f={x}",
+            "https://example.org/a\"b",
+            "https://matrix.to/#/@someone:example.org",
+        ] {
+            assert_eq!(safe_url(url).as_deref(), Some(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_reads_as_one_host_and_opens_another_is_refused() {
+        for url in [
+            // Credentials before the host.
+            "https://docs.example.com@evil.example/x",
+            "https://user:pass@evil.example/",
+            "https://@evil.example/",
+            // A backslash: WHATWG reads good.example, RFC 3986 parsers evil.example.
+            "https://good.example\\@evil.example/",
+            "https://good.example\\evil",
+            // An empty authority a parser fills in from the path.
+            "https:///evil.example",
+            "https:////evil.example",
+            // A host written one way and opened as another: percent-encoded,
+            // IDNA-mapped dots, numeric IPv4 shorthand, sub-delimiters.
+            "https://docs.example.com%E3%80%82evil.example/",
+            "https://docs.example.com%EF%BC%8Eevil.example/",
+            "https://docs.example.com%2Eevil.example/",
+            "https://%65vil.example/",
+            "https://2130706433/",
+            "https://0x7f.1/",
+            "https://good.example,evil.example/",
+            "https://good.example;evil.example/",
+            "https://good.example&evil.example/",
+            "https://[::ffff:192.0.2.1]/",
+        ] {
+            assert_eq!(safe_url(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn the_earlier_rules_still_hold() {
+        for url in [
+            "http://example.org/",
+            "javascript:alert(1)",
+            "//example.org/x",
+            "https://",
+            "https://exa mple.org/",
+            "https://example.org/\u{202E}gpj.exe",
+        ] {
+            assert_eq!(safe_url(url), None, "{url}");
+        }
     }
 }

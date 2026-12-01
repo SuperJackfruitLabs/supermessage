@@ -982,7 +982,7 @@ struct DecisionChoice: Equatable {
 /// read as markdown or a localisation key, and its line breaks stand: the
 /// charter's rule is that a person approves bytes they can see, character
 /// for character. A link block's URL already passed the core's `safe_url`
-/// (`https://`, printable ASCII), so it may be opened; its label is text.
+/// (`https://`, printable ASCII, a host alone), so it may be opened; its label is text, and the address is drawn under it.
 private struct GatePreviewBlocks: View {
     let blocks: [GatePreviewBlock]
 
@@ -1021,10 +1021,22 @@ private struct GatePreviewBlocks: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     case let .link(label, url):
+                        // The address is drawn too, in full: the label is the
+                        // sender's words, and a reader approving what a card
+                        // shows must see where the link goes, not only what
+                        // it says it is.
                         if let destination = URL(string: url) {
                             Link(destination: destination) {
                                 Label {
-                                    Text(verbatim: label)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: label)
+                                        Text(verbatim: url)
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.contentMuted)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .multilineTextAlignment(.leading)
+                                            .accessibilityIdentifier("gate-preview-link-url")
+                                    }
                                 } icon: {
                                     Image(systemName: "arrow.up.forward.square")
                                 }
