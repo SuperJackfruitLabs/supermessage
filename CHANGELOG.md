@@ -7,6 +7,8 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+## v0.1.11 — 2026-12-01
+
 - On the desktop, an agent's permission request now shows what the agent would do before you
   answer: the tool, the exact command or input, each file it would write, where, and any link it
   attached, which opens in your browser. You can allow it from the desktop, once, for this run or
