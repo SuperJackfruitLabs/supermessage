@@ -966,6 +966,19 @@ mod tests {
             .expect("the corpus's permission has one reject-once option")
     }
 
+    /// Mutation seen failing: dropping the `request_id.is_empty()` guard in
+    /// `permission_v2_answers` failed it.
+    #[test]
+    fn a_permission_with_no_request_offers_no_reject_from_a_notification() {
+        let mut permission = v2(&request());
+        assert!(crate::notification::permission_v2_answers(&permission).is_some());
+        permission.request_id.clear();
+        assert_eq!(
+            crate::notification::permission_v2_answers(&permission),
+            None
+        );
+    }
+
     /// Mutation seen failing: sending the option id as `body` in
     /// `reject_request`, instead of going through `answer_content`, failed it.
     #[test]

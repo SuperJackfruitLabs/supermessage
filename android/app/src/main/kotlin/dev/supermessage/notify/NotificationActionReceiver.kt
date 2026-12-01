@@ -170,8 +170,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         is NotificationAnswer.Permission -> userInfo[KEY_EVENT_ID]?.let { Decision(answer.roomId, it, answer.optionId) }
         is NotificationAnswer.Gate -> Decision(answer.roomId, answer.gateEventId, answer.optionId)
         is NotificationAnswer.GateV2 -> Decision(answer.roomId, answer.gateEventId, answer.optionId)
+        // The widgets name an answer by the decision's own options, and a permission.v2's
+        // widget decision has none (it only opens), so its line would read the raw id
+        // ("Sent: reject_once"). The label is what the reader pressed: "Sent: Reject".
         is NotificationAnswer.PermissionRejectV2 ->
-            Decision(answer.roomId, answer.permissionEventId, answer.answers.rejectOptionId)
+            Decision(answer.roomId, answer.permissionEventId, answer.answers.rejectLabel)
     }
 
     private data class Decision(val roomId: String, val eventId: String, val optionId: String)

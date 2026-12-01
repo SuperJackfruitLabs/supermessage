@@ -17,8 +17,9 @@ to v0.1.2 predate this file.
 - An agent's permission request can now be rejected from its notification, on iOS, Android and
   desktop. Until now the notification for a request that shows what the agent would do offered
   only "Open". "Reject" answers it exactly as the card's Reject does, for this once; it never
-  means "never allow", and a request with no single such option still only offers "Open". There
-  is still no Allow on the notification: allowing needs the card, which shows what would run.
+  means "never allow", and a request without exactly one option that says it is for this once
+  still only offers "Open". There is still no Allow on the notification: allowing needs the card,
+  which shows what would run. On Android the widget then says "Sent: Reject".
 
 ## v0.1.10 — 2026-12-01
 

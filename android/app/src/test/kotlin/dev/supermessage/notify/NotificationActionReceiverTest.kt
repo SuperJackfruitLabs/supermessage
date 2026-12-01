@@ -422,6 +422,24 @@ class NotificationActionReceiverTest {
         assertEquals("Sent: Approve · waiting for the board", widgetAnswer("\$e2").decision.answered?.line)
     }
 
+    /**
+     * A permission.v2's widget decision has no options of its own to name the answer by, so the
+     * line must be the option's label, not its id ("Sent: reject_once").
+     */
+    @Test
+    fun aPermissionV2RejectThatLandsSaysItsLabelOnTheWidget() {
+        install()
+        val v2 = note(NotificationCategory.PERMISSION_REJECT).permissionV2
+        runBlocking {
+            widgets.apply(
+                dev.supermessage.kit.widgets.WidgetFixtures.permission(event = "\$e1", room = "!r:x")
+                    .copy(category = NotificationCategory.PERMISSION_REJECT, permission = null, permissionV2 = v2),
+            )
+        }
+        press(note(NotificationCategory.PERMISSION_REJECT), "Reject")
+        assertEquals("Sent: Reject", widgetAnswer("\$e1").decision.answered?.line)
+    }
+
     @Test
     fun aFailedAnswerLeavesTheWidgetsOwed() {
         install(Recording(refuses = true))

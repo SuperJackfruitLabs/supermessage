@@ -713,13 +713,15 @@ judges a harness permission).
 - **Notifications.** A permission.v2 notifies in the `PERMISSION_REJECT`
   category: Reject and Open, never Allow, because a notification cannot show
   the preview an allow needs. Reject sends the request's **one** option
-  meaning `reject` with scope `once` (or no scope) as a bound
+  meaning `reject` with scope `once`, stated, as a bound
   permission.answer.v2 (`NotificationAnswer::PermissionRejectV2`, sent with
   `send_permission_reject_v2_to`): request, option, label and binding are
   carried in the user info under `sm.permissionV2.*`, and the content is built
   by the same function as the card's answer, so the two are byte for byte
-  alike. A wider reject (`always`, `run`) is never taken for it: a request
-  with no reject-once option, or with more than one candidate, notifies in the
+  alike. A wider reject (`always`, `run`), or one with no scope, is never
+  taken for it — a lock screen must not guess an unstated reach, and ACP's
+  kinds always map to an explicit scope: a request with no reject-once
+  option, or with more than one, notifies in the
   DECISION category ("Open" only). The core refuses a reject whose binding is
   incomplete or names another request, and the action opens the room when any
   of it is missing. Its widget only opens, as before. A v1-only permission

@@ -567,18 +567,20 @@ pub fn permission_answers(decision: &CustomEventDecision) -> Option<PermissionAn
 /// What a PERMISSION_REJECT notification's Reject sends for a harness
 /// permission.v2, or `None` when it should only open.
 ///
-/// The request's **one** option meaning `reject` for this once — scope
-/// `once`, or no scope — and nothing when it has none or several (a
-/// notification cannot say which). **A wider reject is never taken for
-/// it**: "Reject" on a lock screen must not mean "never allow". An allowing
-/// option is never carried, whatever the preview.
+/// The request's **one** option meaning `reject` with scope `once`, stated —
+/// and nothing when it has none or several (a notification cannot say
+/// which). **A wider reject is never taken for it**, nor one whose reach is
+/// unstated: "Reject" on a lock screen must not mean "never allow", and must
+/// not guess. ACP's kinds always map to an explicit scope. An allowing option
+/// is never carried, whatever the preview.
 pub fn permission_v2_answers(
     permission: &crate::permission_v2::PermissionV2Decision,
 ) -> Option<PermissionAnswersV2> {
     use crate::gate_v2::{GateOptionMeaning, OptionScope};
-    let mut rejects = permission.options.iter().filter(|o| {
-        o.meaning == GateOptionMeaning::Reject && matches!(o.scope, None | Some(OptionScope::Once))
-    });
+    let mut rejects = permission
+        .options
+        .iter()
+        .filter(|o| o.meaning == GateOptionMeaning::Reject && o.scope == Some(OptionScope::Once));
     let option = rejects.next()?;
     if rejects.next().is_some()
         || option.needs_comment
@@ -1870,7 +1872,7 @@ mod tests {
     }
 
     /// Mutation seen failing: taking any reject (`reject_always` too) as the
-    /// notification's Reject failed it.
+    /// notification's Reject failed it; so did reading no scope as this once.
     #[test]
     fn a_permission_v2_rejects_only_with_its_one_reject_for_this_once() {
         let allow = json!({"id": "allow_once", "label": "Allow once", "meaning": "approve", "scope": "once"});
@@ -1878,32 +1880,38 @@ mod tests {
         let for_run = json!({"id": "reject_run", "label": "Not this run", "meaning": "reject", "scope": "run"});
         let once =
             json!({"id": "reject_once", "label": "Reject", "meaning": "reject", "scope": "once"});
-        let unscoped = json!({"id": "deny", "label": " Deny ", "meaning": "reject"});
+        let another_once =
+            json!({"id": "deny_once", "label": "Deny", "meaning": "reject", "scope": "once"});
+        let unscoped = json!({"id": "deny", "label": "Deny", "meaning": "reject"});
 
-        // A wider reject is never "Reject" on a lock screen: only Open.
+        // A wider reject, or one whose reach is unstated, is never "Reject"
+        // on a lock screen: only Open.
         for options in [
             json!([allow, never]),
             json!([allow, for_run]),
             json!([allow, never, for_run]),
+            json!([allow, unscoped]),
+            json!([unscoped, never]),
         ] {
             let note = permission_v2_with(options.clone());
             assert_eq!(note.category, NotificationCategory::Decision, "{options}");
             assert_eq!(note.permission_v2, None, "{options}");
         }
         // Two that could each be meant: a notification cannot say which.
-        let note = permission_v2_with(json!([allow, once, unscoped]));
+        let note = permission_v2_with(json!([allow, once, another_once]));
         assert_eq!(note.category, NotificationCategory::Decision);
         assert_eq!(note.permission_v2, None);
-        // One, beside wider ones, is the one sent.
-        let note = permission_v2_with(json!([allow, never, once, for_run]));
+        // One, beside wider or unscoped ones, is the one sent.
+        let note = permission_v2_with(json!([allow, never, unscoped, once, for_run]));
         assert_eq!(note.category, NotificationCategory::PermissionReject);
         assert_eq!(note.permission_v2, Some(corpus_reject()));
-        // No scope reads as this once; the label is sent trimmed.
-        let answers = permission_v2_with(json!([unscoped, never]))
+        // The label is sent trimmed.
+        let padded =
+            json!({"id": "reject_once", "label": " Reject ", "meaning": "reject", "scope": "once"});
+        let answers = permission_v2_with(json!([padded, never]))
             .permission_v2
-            .expect("an unscoped reject is this once");
-        assert_eq!(answers.reject_option_id, "deny");
-        assert_eq!(answers.reject_label, "Deny");
+            .expect("one reject-once option");
+        assert_eq!(answers.reject_label, "Reject");
     }
 
     #[test]
