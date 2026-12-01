@@ -110,7 +110,7 @@ handling requires a compatible bridge on the receiving side.
 
 ## Installing
 
-Choose an asset from the [v0.1.10 release](https://github.com/SuperJackfruitLabs/supermessage/releases/tag/v0.1.10) (2026-12-01):
+Choose an asset from the [v0.1.11 release](https://github.com/SuperJackfruitLabs/supermessage/releases/tag/v0.1.11) (2026-12-01):
 
 | Platform | Download |
 | --- | --- |
