@@ -12,6 +12,7 @@ use tauri::State;
 use supermessage_core::dto::AccountDto;
 use supermessage_core::error::CoreError;
 use supermessage_core::people::{self, PersonDto};
+use supermessage_core::permission_v2::PermissionV2Decision;
 use supermessage_core::room_info::{NotificationMode, RoomMemberDto};
 use supermessage_core::session::Session;
 use supermessage_core::{display_name, safety};
@@ -172,6 +173,24 @@ pub async fn send_permission_answer(
     session.send_permission_answer(&room_id, &option_id).await
 }
 
+/// Answers a harness permission.v2 in `room_id` with a
+/// `dev.agentpod.permission.answer.v2` bound to the request the card drew
+/// (`Session::send_permission_answer_v2`), referencing `in_reply_to`, the
+/// permission's own message. The core refuses an option the request did not
+/// offer and an allowing option on a preview it could not show in full.
+#[tauri::command]
+pub async fn send_permission_answer_v2(
+    room_id: String,
+    permission: PermissionV2Decision,
+    option_id: String,
+    in_reply_to: String,
+    session: State<'_, Session>,
+) -> Result<(), CoreError> {
+    session
+        .send_permission_answer_v2(&room_id, &permission, &option_id, &in_reply_to)
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     //! These run against a `Session` that never signed in, so a command that
@@ -234,6 +253,88 @@ mod tests {
         not_ready(room_inviter("!r:b.c".into(), s!()).await);
         not_ready(account(s!()).await);
         not_ready(send_permission_answer("!r:b.c".into(), "Allow once".into(), s!()).await);
+        not_ready(
+            send_permission_answer_v2(
+                "!r:b.c".into(),
+                webview_permission(),
+                "allow_once".into(),
+                "$p:b.c".into(),
+                s!(),
+            )
+            .await,
+        );
+    }
+
+    /// A permission.v2 as the webview holds and hands it back (`ipc.ts`
+    /// `PermissionV2Decision`). [`the_webview_shape_is_the_cores_own`] checks
+    /// the core serialises the same JSON, so the round trip through the
+    /// webview cannot drift.
+    fn webview_json() -> serde_json::Value {
+        serde_json::json!({
+            "requestId": "acps_3f0c:12",
+            "title": "Run the migration",
+            "toolKind": "execute",
+            "options": [
+                { "id": "allow_once", "label": "Allow once", "meaning": "approve", "needsComment": false, "scope": "once" },
+                { "id": "reject_once", "label": "Reject", "meaning": "reject", "needsComment": false, "scope": "once" }
+            ],
+            "subject": {
+                "binding": { "id": "acps_3f0c:12", "digest": "sha256:ab" },
+                "schema": "harness-permission/v1",
+                "preview": [
+                    { "type": "field", "label": "Tool", "value": "Run the migration" },
+                    { "type": "text", "label": null, "text": "make migrate" },
+                    { "type": "link", "label": "Plan", "url": "https://example.org/plan" }
+                ],
+                "expiresAt": null
+            },
+            "approvalsWithheld": null
+        })
+    }
+
+    fn webview_permission() -> PermissionV2Decision {
+        serde_json::from_value(webview_json())
+            .expect("the webview's permission.v2 is the core's own shape")
+    }
+
+    #[test]
+    fn the_webview_shape_is_the_cores_own() {
+        assert_eq!(
+            serde_json::to_value(webview_permission()).unwrap(),
+            webview_json(),
+            "the core must serialise exactly what the webview hands back"
+        );
+    }
+
+    /// The core checks the answer before it looks for a room: an option the
+    /// request did not offer, or an allow on a withheld preview, is refused
+    /// even with no session, so a host that puts one back cannot send it.
+    #[tokio::test]
+    async fn a_permission_v2_answer_is_checked_before_anything_is_sent() {
+        let app = app();
+        let refused = send_permission_answer_v2(
+            "!r:b.c".into(),
+            webview_permission(),
+            "allow_always".into(),
+            "$p:b.c".into(),
+            app.state::<Session>(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.kind(), "protocol");
+
+        let mut withheld = webview_permission();
+        withheld.approvals_withheld = Some("cannot show it all".into());
+        let refused = send_permission_answer_v2(
+            "!r:b.c".into(),
+            withheld,
+            "allow_once".into(),
+            "$p:b.c".into(),
+            app.state::<Session>(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.kind(), "protocol");
     }
 
     #[tokio::test]
@@ -282,7 +383,7 @@ mod tests {
     /// see it is to read the source: every command in this file must be named
     /// in `lib.rs`'s `generate_handler!`.
     #[test]
-    fn all_sixteen_commands_are_registered_in_the_handler_list() {
+    fn every_session_command_is_registered_in_the_handler_list() {
         let lib = include_str!("lib.rs");
         let start = lib.find("generate_handler![").expect("handler list");
         let list = &lib[start..lib[start..].find("])").unwrap() + start];
@@ -303,6 +404,7 @@ mod tests {
             "account",
             "people_label",
             "send_permission_answer",
+            "send_permission_answer_v2",
         ];
         for name in names {
             let hits = list

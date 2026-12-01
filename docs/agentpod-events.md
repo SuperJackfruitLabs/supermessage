@@ -695,8 +695,12 @@ judges a harness permission).
   everything the agent would do. Answer it in the console to allow it."
   `CustomEventDecision.permission_v2` is a `PermissionV2Decision`; `options`
   holds only the non-allowing options, each id its name (a plain reply, as for
-  v1), so the desktop can reject but never allow, and says "To allow this,
-  answer on your phone or in the console."
+  v1), for a host that reads no v2. Every host here reads v2: iOS, Android and
+  the desktop draw the preview (the desktop's `SubjectPreview`, a link opened
+  in the system browser) and offer the request's own options, captioned by
+  scope, answering with permission.answer.v2. The desktop sends it through
+  `send_permission_answer_v2`; a withheld preview offers only rejecting there
+  too, with the note.
 - **permission.answer.v2.** `Core::send_permission_answer_v2(room, permission,
   option_id, in_reply_to)` (the room need not be open): `request_id`,
   `option_id`, `subject {id, digest}` copied from the card, the `m.reference`

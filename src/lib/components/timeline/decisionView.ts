@@ -1,4 +1,6 @@
-import type { CustomEventDecision, CustomEventDecisionOption, CustomEventOutcome } from "$lib/ipc";
+import type { CustomEventDecision, CustomEventOutcome, DecisionChoice } from "$lib/ipc";
+
+export type { DecisionChoice };
 
 /**
  * How a decision's answers are laid out and acknowledged — iOS's
@@ -7,7 +9,14 @@ import type { CustomEventDecision, CustomEventDecisionOption, CustomEventOutcome
  */
 export type OptionRole = "approve" | "requestChanges" | "reject" | "other";
 
-export function optionRole(option: CustomEventDecisionOption): OptionRole {
+
+export function optionRole(option: DecisionChoice): OptionRole {
+  // A harness permission.v2's option says what it means; its id is the harness's own.
+  const { meaning } = option;
+  if (meaning === "approve") return "approve";
+  if (meaning === "reject") return "reject";
+  if (meaning === "revise") return "requestChanges";
+  if (meaning) return "other";
   switch (option.id.toLowerCase()) {
     case "approve":
       return "approve";
@@ -21,19 +30,80 @@ export function optionRole(option: CustomEventDecisionOption): OptionRole {
 }
 
 export interface ArrangedOptions {
-  primary: CustomEventDecisionOption | null;
-  secondaries: CustomEventDecisionOption[];
-  rejections: CustomEventDecisionOption[];
+  primary: DecisionChoice | null;
+  secondaries: DecisionChoice[];
+  rejections: DecisionChoice[];
 }
 
-/** One answer leads (the first non-reject), the rest follow, rejections last. */
-export function arrangeOptions(options: CustomEventDecisionOption[]): ArrangedOptions {
+/**
+ * One answer leads (the first non-reject), the rest follow, rejections last. Options that say what
+ * they mean (a permission.v2's) lead only with an approval, as on the phones: a neutral choice
+ * never takes the filled button.
+ */
+export function arrangeOptions(options: DecisionChoice[]): ArrangedOptions {
   const rejections = options.filter((o) => optionRole(o) === "reject");
   const rest = options.filter((o) => optionRole(o) !== "reject");
-  return { primary: rest[0] ?? null, secondaries: rest.slice(1), rejections };
+  const byMeaning = options.some((o) => o.meaning !== undefined);
+  const lead = byMeaning ? rest.findIndex((o) => o.meaning === "approve") : rest.length > 0 ? 0 : -1;
+  if (lead < 0) return { primary: null, secondaries: rest, rejections };
+  return { primary: rest[lead], secondaries: rest.filter((_, i) => i !== lead), rejections };
 }
 
-export function receiptOutcome(option: CustomEventDecisionOption): string {
+/**
+ * Whether choosing `option` first asks "what needs changing?". A permission.v2's answer carries no
+ * comment, so it never asks (the core forces `needsComment` off there); anything else asks for
+ * "Request changes".
+ */
+export function asksForComment(decision: CustomEventDecision, option: DecisionChoice): boolean {
+  if (decision.permissionV2) return false;
+  return optionRole(option) === "requestChanges";
+}
+
+/**
+ * The answers a card offers: a harness permission.v2's own options, by meaning and scope, once the
+ * card draws its preview; for anything else, what a decision.v1 or a plain reply can send.
+ */
+export function decisionChoices(decision: CustomEventDecision): DecisionChoice[] {
+  return decision.permissionV2?.options ?? decision.options;
+}
+
+/**
+ * An option's reach as a caption under its label — "Once", "For this run", "Always", "Admins only",
+ * joined by " · " — or null when it said neither. Shown, never judged: the producer does.
+ */
+export function optionCaption(option: DecisionChoice): string | null {
+  const { scope, requires } = option;
+  const parts: string[] = [];
+  if (scope === "once") parts.push("Once");
+  else if (scope === "run") parts.push("For this run");
+  else if (scope === "always") parts.push("Always");
+  if (requires === "workspaceAdmin") parts.push("Admins only");
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/**
+ * A permission.v2 answer in the words the room's receipt will use
+ * (`core::permission_v2::summary`), or null for an option that is not one.
+ */
+function permissionWords(option: DecisionChoice): string | null {
+  const { meaning, scope } = option;
+  if (meaning === "approve") {
+    if (scope === "once") return "Allowed once";
+    if (scope === "run") return "Allowed for this run";
+    if (scope === "always") return "Allowed always";
+    return "Allowed";
+  }
+  if (meaning === "reject") {
+    if (scope === "run") return "Rejected for this run";
+    if (scope === "always") return "Rejected always";
+    return "Rejected";
+  }
+  return null;
+}
+
+export function receiptOutcome(option: DecisionChoice): string {
+  const permission = permissionWords(option);
+  if (permission) return `${permission} by you`;
   switch (optionRole(option)) {
     case "approve":
       return "Approved by you";
@@ -66,13 +136,6 @@ export function answeredWhen(atMs: number, nowMs: number): string {
 export const ANSWER_ELSEWHERE = "Open the card, or answer on your phone, for the rest of this one.";
 
 /**
- * The same for a harness permission.v2, which has no board card to open: the
- * desktop never allows (it draws no preview), so allowing is on a phone or in
- * the console.
- */
-export const ALLOW_ELSEWHERE = "To allow this, answer on your phone or in the console.";
-
-/**
  * A card waiting on a person (attention.v2): every resume takes a typed
  * instruction the desktop does not send, so the whole card is answered on a
  * phone or on the board.
@@ -101,11 +164,10 @@ export function answerElsewhere(decision: CustomEventDecision): string | null {
   if (decision.attentionV2) return RESUME_ELSEWHERE;
   if (decision.checksWaiting) return decision.checksWaiting.checks.some((c) => c.overridable) ? OVERRIDE_ELSEWHERE : null;
   if (decision.deliveryV2) return ANSWER_ELSEWHERE;
+  // A harness permission.v2 is answered here in full: the card draws its preview, so it offers
+  // every option the core left — and says why when the core withheld the allowing ones.
   const permission = decision.permissionV2;
-  if (permission) {
-    if (permission.approvalsWithheld) return permission.approvalsWithheld;
-    return permission.options.length > decision.options.length ? ALLOW_ELSEWHERE : null;
-  }
+  if (permission) return permission.approvalsWithheld;
   const question = decision.questionV2;
   if (question && (question.freeText !== null || question.options.some((o) => o.input))) {
     return ANSWER_ELSEWHERE;
@@ -177,4 +239,13 @@ export function heldLine(outcome: CustomEventOutcome, nowMs: number): string | n
   const at = Date.parse(held.heldUntil);
   const when = Number.isFinite(at) && at > nowMs ? `Goes ahead in ${span(at - nowMs)} unless pulled back.` : "Going ahead now.";
   return `${when} ${PULL_BACK_ELSEWHERE}`;
+}
+
+/**
+ * Who confirms an answer this device sent: the agent's host for a harness permission.v2 (whose
+ * outcome closes the card, `core::permission_v2::resolved_permissions`), the board for anything
+ * else. A v1 permission keeps the line it always had, as on the phones.
+ */
+export function waitingLine(decision: CustomEventDecision): string {
+  return decision.permissionV2 ? "Waiting for the agent to confirm" : "Waiting for the board to confirm";
 }

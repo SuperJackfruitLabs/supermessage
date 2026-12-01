@@ -14,9 +14,11 @@ The [README capability table](README.md#status-early-with-active-desktop-and-nat
 covers messaging, attachments, edits/deletes, rooms, search, recovery and suite
 cards. Gate choices use `FocusedTimeline::send_gate_decision` on all three
 frontends. AgentPod permission answers use `Session::send_permission_answer` on
-iOS and desktop (the desktop `send_permission_answer` command): it takes a room
-id, needs no focused timeline or sync, and awaits the homeserver; the content is
-still ordinary chat text. iOS notification actions likewise use
+iOS and desktop (the desktop `send_permission_answer` command) for a v1
+request: it takes a room id, needs no focused timeline or sync, and awaits the
+homeserver; the content is still ordinary chat text. A harness permission.v2 is
+answered bound to its request with `Session::send_permission_answer_v2` on all
+three (the desktop `send_permission_answer_v2` command). iOS notification actions likewise use
 `Session::send_gate_decision_to`; both share their content builders with the
 focused-timeline path. Gates are answerable
 from the notification by operator decision of 2026-09-27.

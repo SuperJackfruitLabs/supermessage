@@ -39,6 +39,34 @@ describe("dispatch-card answers", () => {
     expect(invoke.mock.calls.some(([name]) => name === "send_message")).toBe(false);
   });
 
+  const permissionV2 = {
+    requestId: "acps_3f0c:12", title: "Run the migration", toolKind: "execute",
+    options: [
+      { id: "allow_once", label: "Allow once", meaning: "approve" as const, needsComment: false, scope: "once" as const },
+      { id: "reject_once", label: "Reject", meaning: "reject" as const, needsComment: false, scope: "once" as const },
+    ],
+    subject: {
+      binding: { id: "acps_3f0c:12", digest: "sha256:ab" }, schema: "harness-permission/v1",
+      preview: [{ type: "field" as const, label: "Tool", value: "Run the migration" }], expiresAt: null,
+    },
+    approvalsWithheld: null,
+  };
+  const boundPermission = {
+    subject: null, prompt: "Allow Run the migration?", options: [{ id: "Reject", label: "Reject" }], permissionV2,
+  };
+
+  it("a permission.v2 answer is bound to the request and references its message", async () => {
+    await sendDecisionReply("!room:example.org", "$permission-event", boundPermission, "allow_once");
+    expect(invoke.mock.calls).toEqual([["send_permission_answer_v2", {
+      roomId: "!room:example.org", permission: permissionV2, optionId: "allow_once", inReplyTo: "$permission-event",
+    }]]);
+  });
+
+  it("refuses an unconfirmed permission.v2 without falling back to a typed reply", async () => {
+    await expect(sendDecisionReply("!room:example.org", null, boundPermission, "reject_once")).rejects.toThrow("event");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("refuses an unconfirmed gate without sending a plain-text substitute", async () => {
     await expect(sendDecisionReply("!room:example.org", null, gate, "approve")).rejects.toThrow("event");
     expect(invoke).not.toHaveBeenCalled();

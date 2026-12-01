@@ -152,3 +152,74 @@ export const dispatchCardLongValue = customEventView({
     outcome: null,
   },
 });
+
+/**
+ * A harness permission.v2 (`core::permission_v2`): the request's own options, by meaning and
+ * scope, and the preview a person must see before allowing — the tool, its command, a file it
+ * would write, where, and a link the agent attached.
+ */
+export const dispatchCardPermissionV2Decision: CustomEventDecision = {
+  subject: null,
+  prompt: "Allow Run the migration?",
+  options: [{ id: "Reject", label: "Reject" }],
+  permissionV2: {
+    requestId: "acps_3f0c:12",
+    title: "Run the migration",
+    toolKind: "execute",
+    options: [
+      { id: "allow_once", label: "Allow once", meaning: "approve", needsComment: false, scope: "once" },
+      { id: "allow_always", label: "Allow always", meaning: "approve", needsComment: false, scope: "always" },
+      { id: "reject_once", label: "Reject", meaning: "reject", needsComment: false, scope: "once" },
+    ],
+    subject: {
+      binding: { id: "acps_3f0c:12", digest: "sha256:4f1c" },
+      schema: "harness-permission/v1",
+      preview: [
+        { type: "field", label: "Tool", value: "Run the migration" },
+        { type: "field", label: "Kind", value: "execute" },
+        { type: "text", label: "Command", text: "bun run db:migrate --env staging" },
+        { type: "text", label: "migrations/0042_add_index.sql", text: "CREATE INDEX runs_card_id ON runs (card_id);\n" },
+        { type: "field", label: "Location", value: "migrations/0042_add_index.sql:1" },
+        { type: "link", label: "Migration plan", url: "https://library.example.org/artifacts/a7f3/plan" },
+      ],
+      expiresAt: null,
+    },
+    approvalsWithheld: null,
+  },
+};
+
+export const dispatchCardPermissionV2 = customEventView({
+  label: "Permission",
+  eventType: "dev.agentpod.permission.v2",
+  view: {
+    status: "rendered",
+    fields: [{ label: "Wants to", value: "Run the migration" }],
+    reasoning: null,
+    newerVersion: false,
+    decision: dispatchCardPermissionV2Decision,
+    outcome: null,
+  },
+});
+
+/** The same request with a preview the core could not show in full: no allow, and why. */
+export const dispatchCardPermissionV2WithheldDecision: CustomEventDecision = {
+  ...dispatchCardPermissionV2Decision,
+  permissionV2: {
+    ...dispatchCardPermissionV2Decision.permissionV2!,
+    options: [dispatchCardPermissionV2Decision.permissionV2!.options[2]],
+    approvalsWithheld: "This card can't show everything the agent would do. Answer it in the console to allow it.",
+  },
+};
+
+export const dispatchCardPermissionV2Withheld = customEventView({
+  label: "Permission",
+  eventType: "dev.agentpod.permission.v2",
+  view: {
+    status: "rendered",
+    fields: [{ label: "Wants to", value: "Run the migration" }],
+    reasoning: null,
+    newerVersion: false,
+    decision: dispatchCardPermissionV2WithheldDecision,
+    outcome: null,
+  },
+});
