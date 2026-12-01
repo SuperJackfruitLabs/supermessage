@@ -20,6 +20,12 @@ to v0.1.2 predate this file.
   means "never allow", and a request without exactly one option that says it is for this once
   still only offers "Open". There is still no Allow on the notification: allowing needs the card,
   which shows what would run. On Android the widget then says "Sent: Reject".
+- A link inside an approval or permission card now shows its full address under its label on iOS
+  and Android, so you see where it goes before you allow anything, not only what the sender
+  called it. Links that read as one site but open another are no longer drawn as links at all, on
+  every platform: an address with a name and password before the site
+  (`https://docs.example.com@evil.example`), a backslash, a missing site, or characters an address
+  never carries. A card with such a link can't be approved from the app.
 
 ## v0.1.10 — 2026-12-01
 

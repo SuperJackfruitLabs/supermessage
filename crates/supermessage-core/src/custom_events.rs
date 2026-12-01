@@ -550,6 +550,32 @@ pub fn safe_url(raw: &str) -> Option<String> {
     if !raw.chars().all(|c| c.is_ascii_graphic()) {
         return None;
     }
+    // Characters a URL never carries unencoded (RFC 3986 excludes them), and
+    // a backslash, which WHATWG parsers read as `/` and RFC 3986 parsers do
+    // not — so `https://good.example\@evil.example` opens a different host
+    // depending on which platform taps it.
+    if raw.contains(['\\', '"', '<', '>', '{', '}', '|', '^', '`']) {
+        return None;
+    }
+    // The authority is what a reader takes for "where this goes": it must be
+    // there, written out, and be a host alone. Credentials before it
+    // (`https://docs.example.com@evil.example`) make it read as one host and
+    // open another; an empty one (`https:///evil.example`) is filled in by a
+    // parser from the path.
+    let authority = raw["https://".len()..]
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let parsed = url::Url::parse(raw).ok()?;
+    if parsed.host_str().is_none_or(str::is_empty)
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
     Some(raw.to_string())
 }
 
@@ -2648,5 +2674,68 @@ mod gate_tests {
         // If this fails, superpipeline widened GateDecision and the fixture, the hub
         // and this renderer all need the same change in the same release.
         assert_eq!(GATE_OPTION_IDS, ["approve", "request_changes", "reject"]);
+    }
+}
+
+/// What [`safe_url`] lets a host open. A link block on a phone is drawn by its
+/// label, and a reader approves by what a card shows, so the URL must go
+/// where it plainly reads as going: no credentials before the host that make
+/// `https://docs.example.com@evil.example` read as docs.example.com, no
+/// backslash that browsers and Android's parser resolve to different hosts,
+/// no empty authority that a parser fills in from the path.
+#[cfg(test)]
+mod safe_url_tests {
+    use super::safe_url;
+
+    #[test]
+    fn an_ordinary_https_link_passes_unchanged() {
+        for url in [
+            "https://library.example.org/artifacts/a7f3/plan",
+            "https://example.org",
+            "https://example.org:8443/a?b=c&d=%20e#section-2",
+            "https://EXAMPLE.org/Path",
+            "https://192.0.2.7/x",
+        ] {
+            assert_eq!(safe_url(url).as_deref(), Some(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_link_that_reads_as_one_host_and_opens_another_is_refused() {
+        for url in [
+            // Credentials before the host.
+            "https://docs.example.com@evil.example/x",
+            "https://user:pass@evil.example/",
+            "https://@evil.example/",
+            // A backslash: WHATWG reads good.example, RFC 3986 parsers evil.example.
+            "https://good.example\\@evil.example/",
+            "https://good.example\\evil",
+            // An empty authority a parser fills in from the path.
+            "https:///evil.example",
+            "https:////evil.example",
+            // Characters a URL never carries unencoded.
+            "https://example.org/\"onclick",
+            "https://example.org/<x>",
+            "https://example.org/{x}",
+            "https://example.org/a|b",
+            "https://example.org/a^b",
+            "https://example.org/a`b",
+        ] {
+            assert_eq!(safe_url(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn the_earlier_rules_still_hold() {
+        for url in [
+            "http://example.org/",
+            "javascript:alert(1)",
+            "//example.org/x",
+            "https://",
+            "https://exa mple.org/",
+            "https://example.org/\u{202E}gpj.exe",
+        ] {
+            assert_eq!(safe_url(url), None, "{url}");
+        }
     }
 }
