@@ -7,6 +7,8 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+## v0.1.10 — 2026-12-01
+
 - An agent's live answer, reasoning and tool rows are now shown only when they come from a member
   of that room. Until now any Matrix user could send them to your devices and have them drawn in
   any of your rooms as if the agent were writing. This applies on iOS, Android and
