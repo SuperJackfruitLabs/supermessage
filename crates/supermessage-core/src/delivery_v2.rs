@@ -195,11 +195,13 @@ impl CustomEventRenderer for DeliveryV2Renderer {
         let mut fields = vec![CustomEventField {
             label: "Card".into(),
             value: delivery.card_title.clone(),
+            detail: None,
         }];
         if let Some(stage) = &delivery.stage_key {
             fields.push(CustomEventField {
                 label: "Stage".into(),
                 value: stage.clone(),
+                detail: None,
             });
         }
         CustomEventRenderResult {

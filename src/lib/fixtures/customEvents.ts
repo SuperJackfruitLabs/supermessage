@@ -223,3 +223,110 @@ export const dispatchCardPermissionV2Withheld = customEventView({
     outcome: null,
   },
 });
+
+/**
+ * A turn's record (`dev.agentpod.turn.v1`) whose tools said their kind and the paths they
+ * touched: the core puts both on a quieter line under each row (`CustomEventField.detail`),
+ * the paths verbatim and the fourth onward counted.
+ */
+export const dispatchCardTurnWithPaths = customEventView({
+  view: {
+    status: "rendered",
+    fields: [
+      { label: "Did", value: "3 things, 1 failed" },
+      { label: "completed", value: "Read the config", detail: "read · src/config.ts" },
+      {
+        label: "completed",
+        value: "Edit the parser",
+        detail: "edit · crates/core/src/parse.rs, crates/core/src/lib.rs:12, docs/parser.md +2 more",
+      },
+      { label: "failed", value: "cargo test -p core", detail: "execute" },
+    ],
+    reasoning: null,
+    newerVersion: false,
+    decision: null,
+    outcome: null,
+  },
+});
+
+/**
+ * A card of overdue checks that a failed check sent back: the receipt, then what the board said
+ * about the check and a link to its result (`CustomEventOutcome.failedCheck`).
+ */
+export const dispatchCardChecksReturned = customEventView({
+  label: "Checks overdue",
+  eventType: "dev.agentpod.checks.waiting.v2",
+  view: {
+    status: "rendered",
+    fields: [
+      { label: "Card", value: "Ship the sign-in page" },
+      { label: "Stage", value: "review" },
+    ],
+    reasoning: null,
+    newerVersion: false,
+    decision: null,
+    outcome: {
+      decision: "returned",
+      decidedBy: null,
+      summary: "Returned for changes — CI check “build” failed",
+      prompt: "Checks overdue on “Ship the sign-in page”",
+      failedCheck: {
+        name: "build",
+        status: "failed",
+        line: "build (CI) — failed",
+        overridable: false,
+        url: "https://forge.example/acme/app/actions/runs/413",
+        detail: "lint: failure",
+      },
+    },
+  },
+});
+
+/**
+ * A card of overdue checks still waiting, one of whose checks failed without sending it back: the
+ * line, what the board said, and its result's link (`GateCheck.detail` and `url`).
+ */
+export const dispatchCardChecksWaitingDecision: CustomEventDecision = {
+  subject: null,
+  prompt: "Checks overdue on “Ship the sign-in page”",
+  options: [],
+  checksWaiting: {
+    boardId: "brd_1",
+    cardId: "crd_1",
+    stageKey: "review",
+    checks: [
+      {
+        name: "build",
+        status: "passed",
+        line: "build (CI) — passed",
+        overridable: false,
+        url: "https://forge.example/acme/app/actions/runs/412",
+      },
+      {
+        name: "quality",
+        status: "failed",
+        line: "quality (verdict) — failed",
+        overridable: true,
+        url: "https://witness.example/runs/9",
+        detail: "0.62 is under 0.8",
+      },
+    ],
+    overrideNote: "Only a workspace owner or admin may override a check, with a comment.",
+  },
+};
+
+export const dispatchCardChecksWaiting = customEventView({
+  label: "Checks overdue",
+  eventType: "dev.agentpod.checks.waiting.v2",
+  view: {
+    status: "rendered",
+    fields: [
+      { label: "Card", value: "Ship the sign-in page" },
+      { label: "Stage", value: "review" },
+    ],
+    reasoning: null,
+    newerVersion: false,
+    decision: dispatchCardChecksWaitingDecision,
+    outcome: null,
+  },
+});

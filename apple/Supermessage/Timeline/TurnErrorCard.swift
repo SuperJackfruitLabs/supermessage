@@ -36,6 +36,7 @@ struct TurnErrorCardView: View {
                 .foregroundStyle(Theme.content)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+            footer
             attempts
         }
         .padding(.horizontal, 12)
@@ -82,6 +83,37 @@ struct TurnErrorCardView: View {
         rest.foregroundColor = Theme.contentMuted
         rest.font = ThemeType.ui
         return label + rest
+    }
+
+    /// Which harness ran the turn, and what `retryable` says in the core's
+    /// words (`TurnErrorCard.retryHint`). Nothing is said about retrying when
+    /// the sender did not say.
+    @ViewBuilder
+    private var footer: some View {
+        if !card.harness.isEmpty || card.retryHint != nil {
+            VStack(alignment: .leading, spacing: 2) {
+                if !card.harness.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Harness")
+                            .metaFace()
+                            .foregroundStyle(Theme.contentMuted)
+                        Text(verbatim: card.harness)
+                            .font(.system(.footnote, design: .monospaced))
+                            .foregroundStyle(Theme.content)
+                            .textSelection(.enabled)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("turn-error-harness")
+                }
+                if let hint = card.retryHint {
+                    Text(verbatim: hint)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.contentMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("turn-error-retry")
+                }
+            }
+        }
     }
 
     @ViewBuilder

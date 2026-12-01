@@ -999,11 +999,13 @@ impl CustomEventRenderer for GateV2Renderer {
         let mut fields = vec![CustomEventField {
             label: "Card".into(),
             value: gate.card_title.clone(),
+            detail: None,
         }];
         if let Some(stage) = &gate.stage_key {
             fields.push(CustomEventField {
                 label: "Stage".into(),
                 value: stage.clone(),
+                detail: None,
             });
         }
         CustomEventRenderResult {

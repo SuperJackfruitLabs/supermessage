@@ -81,6 +81,7 @@ and every client in the room sees it.
 | `schema_version` | Above `1.0` renders best-effort and is flagged "shown from a newer version". |
 | `counts.total` / `.failed` / `.omitted` | The headline row — "7 things, 1 failed" — because a reader scanning a room wants that before the list. |
 | `tools[].title` / `.status` | One row each. `title` goes through `custom_events::tool_title`, which unwraps `bash -lc`, folds continuation lines, and shortens deep absolute paths from the front so the filename survives the field cap. |
+| `tools[].kind` / `.locations` | A quieter line under the row (`CustomEventField.detail`), worded by the core: the kind, then the paths — "edit · src/a.rs, src/b.rs +2 more". Paths are kept as sent (never shortened as a title's are) except that control characters and bidi marks are dropped and whitespace folded to one space; at most three are named, each cut at 120 characters, the rest counted, and the line's cap always leaves room for the count. A kind or path that is not a non-blank string is skipped; with neither, no line. The live card's "Touched" says the same while the turn runs; this is what is left once it is gone. |
 
 treaty's `dev.agentpod.turn.v1` has no `reasoning`, and no producer sends one,
 so the card reads none: a turn's reasoning is the live card's, bounded by the
@@ -100,9 +101,9 @@ drawn as `ItemView::TurnError` instead of the plain bubble.
 | `schema_version` | Required and numeric, or the key is ignored. Above `1` is read best-effort, without a "newer version" note: the `body` beside it is always complete. |
 | `kind` | The headline's wording — `quota` is "Usage limit reached", `bad_request` "Request rejected", and so on (`TurnErrorKind::label`). A kind this build does not know reads "Error". |
 | `message` | The card's body text, bounded at 4000 characters, selectable. Required. |
-| `harness` | Required, bounded at 100. Carried on the card; not drawn today. |
+| `harness` | Required, bounded at 100. Drawn under the message as "Harness openclaw" when not empty. |
 | `provider` / `model` | The headline's second half — "· kimi-coding / k2p6". Bounded at 200 each. |
-| `retryable` | Carried; not drawn today. A non-boolean is absent. |
+| `retryable` | Drawn as the core's `retry_hint`: `true` is "Trying again may help.", `false` "Trying again won't help.". A non-boolean is absent, and absent says nothing — no hint is guessed from the kind. |
 | `attempts[]` | The fallback chain, first the model asked for. Malformed entries are skipped, at most 16 are read, and consecutive identical attempts (same provider, model, kind and message) fold into one line with a count — "×4". Collapsed to its first line when there is more than one. |
 
 A key that does not parse leaves the message as the ordinary bubble of its
@@ -562,7 +563,15 @@ workspace owner or admin override one (`core::gate_checks`).
   that could not go back marks it failed and keeps Override; a failure that
   sent the card back closes it as a receipt, "Returned for changes — CI
   check “build” failed" (decision `returned`); and a card with no check left
-  to override is a receipt listing them (decision `settled`).
+  to override is a receipt listing them (decision `settled`). A failure's
+  `detail` (bounded at 300) and `url` (through `custom_events::safe_url`,
+  dropped otherwise) are kept: on the failed check of a card still open
+  (`GateCheck.detail`), and on a returned receipt as
+  `CustomEventOutcome.failed_check`. On both, the notice's `url` replaces the
+  card's link for that check, and a notice without one leaves the card's. An
+  override clears the detail. Hosts draw the line, the detail, then "Open the
+  result" with the address in full under it, as the prose reply beside the
+  notice offers the link.
 - **Reminders and escalations** of overdue checks are §5e's notices with
   `decision_kind` `checks` and `decision_id` the check set's arrival. A
   reminder stands alone (nothing is posted for checks before an escalation),

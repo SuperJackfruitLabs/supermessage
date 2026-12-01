@@ -13,7 +13,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import uniffi.supermessage_core.TurnErrorCard
 
@@ -51,6 +55,30 @@ fun TurnErrorCardView(card: TurnErrorCard, modifier: Modifier = Modifier) {
         )
         SelectionContainer {
             Text(card.message, style = MaterialTheme.typography.bodyMedium)
+        }
+        // Which harness ran the turn, and what `retryable` says in the core's
+        // words (`TurnErrorCard.retryHint`). Nothing is said about retrying
+        // when the sender did not say.
+        if (card.harness.isNotEmpty()) {
+            Text(
+                buildAnnotatedString {
+                    append("Harness ")
+                    withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface)) {
+                        append(card.harness)
+                    }
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("turn-error-harness"),
+            )
+        }
+        card.retryHint?.let { hint ->
+            Text(
+                hint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("turn-error-retry"),
+            )
         }
         // The headline already names the first attempt, the model that was
         // asked for; under it go only the models the agent fell back to, and

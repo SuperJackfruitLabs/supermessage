@@ -247,6 +247,7 @@ impl CustomEventRenderer for PermissionV2Renderer {
             fields: vec![CustomEventField {
                 label: "Wants to".into(),
                 value: permission.title.clone(),
+                detail: None,
             }],
             reasoning: None,
             link: None,
@@ -616,6 +617,7 @@ pub fn resolved_permissions(rows: &[TimelineRow]) -> HashMap<String, CustomEvent
                 summary: summary(outcome, words),
                 prompt: None,
                 held: None,
+                failed_check: None,
             },
         );
     }

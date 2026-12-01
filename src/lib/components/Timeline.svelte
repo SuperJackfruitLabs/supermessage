@@ -2054,7 +2054,7 @@
                         answeredHere={answeredDecisions.get(item.eventId)}
                         onAnswered={(answer) => answeredDecisions.record(item.eventId, answer)}
                         onOpenLink={(url) =>
-                          void openUrl(url).catch((err) => console.error("failed to open a preview link", url, err))}
+                          void openUrl(url).catch((err) => console.error("failed to open a link from a card", url, err))}
                       />
                       <!--
                         Outside the bordered object, not inside it: the card

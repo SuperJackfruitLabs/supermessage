@@ -35,7 +35,8 @@ extension PreviewFixtures {
             turnErrorAttempt(
                 "opencode-go", "qwen3.7-plus", .badRequest, "Request rejected", turnErrorRouted,
                 count: 4),
-        ])
+        ],
+        retryHint: "Trying again won't help.")
 
     /// The hub's message carrying it, as the timeline receives it.
     static var turnErrorRow: TimelineRow {

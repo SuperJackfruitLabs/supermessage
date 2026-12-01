@@ -1855,6 +1855,7 @@ mod tests {
                     fields: vec![crate::custom_events::CustomEventField {
                         label: "Note".into(),
                         value: "Deployed to staging".into(),
+                        detail: None,
                     }],
                     reasoning: None,
                     newer_version: false,

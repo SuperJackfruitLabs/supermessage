@@ -287,6 +287,7 @@ pub fn reconcile(rows: &mut [TimelineRow]) -> Vec<usize> {
         summary: MOVED_BELOW_SUMMARY.to_string(),
         prompt: None,
         held: None,
+        failed_check: None,
     };
     let mut resolved = crate::gate_outcome::resolved_gates(rows);
     // Gate, permission and waiting-card identities never collide (`gate:` /

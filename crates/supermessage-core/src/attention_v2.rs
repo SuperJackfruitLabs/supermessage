@@ -317,20 +317,24 @@ impl CustomEventRenderer for AttentionV2Renderer {
             CustomEventField {
                 label: "Card".into(),
                 value: attention.card_title.clone(),
+                detail: None,
             },
             CustomEventField {
                 label: "Stage".into(),
                 value: attention.stage_name.clone(),
+                detail: None,
             },
             CustomEventField {
                 label: "Why".into(),
                 value: attention.reason_text.clone(),
+                detail: None,
             },
         ];
         if let Some(summary) = &attention.summary {
             fields.push(CustomEventField {
                 label: "Summary".into(),
                 value: summary.clone(),
+                detail: None,
             });
         }
         CustomEventRenderResult {
@@ -583,6 +587,7 @@ pub fn resolved_attention(rows: &[TimelineRow]) -> HashMap<String, CustomEventOu
                 summary: summary(outcome, carrier.payload),
                 prompt: None,
                 held: None,
+                failed_check: None,
             },
         );
     }

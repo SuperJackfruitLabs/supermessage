@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -348,6 +349,7 @@ private fun RenderedCard(
                     modifier = Modifier.testTag("decision-resolved"),
                     lineTag = "decision-outcome",
                     held = outcome.held,
+                    failedCheck = outcome.failedCheck,
                     onDecide = onDecide,
                 )
 
@@ -411,7 +413,7 @@ private fun FieldRow(field: CustomEventField) {
     if (LocalDensity.current.fontScale >= 1.3f) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(field.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-            Text(field.value, style = MaterialTheme.typography.bodyMedium)
+            FieldValue(field)
         }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -421,8 +423,30 @@ private fun FieldRow(field: CustomEventField) {
                 color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.width(84.dp),
             )
-            Text(field.value, style = MaterialTheme.typography.bodyMedium)
+            FieldValue(field)
         }
+    }
+}
+
+/**
+ * The value, and under it the quieter line the core words for some rows: a
+ * turn's tool kind and the paths it touched, verbatim, the fourth on counted.
+ */
+@Composable
+private fun FieldValue(field: CustomEventField) {
+    val detail = field.detail
+    if (detail == null) {
+        Text(field.value, style = MaterialTheme.typography.bodyMedium)
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(field.value, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            detail,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("field-detail"),
+        )
     }
 }
 
@@ -509,6 +533,7 @@ private fun ReceiptBody(
     lineTag: String,
     modifier: Modifier = Modifier,
     held: GateHold? = null,
+    failedCheck: GateCheck? = null,
     onDecide: (suspend (GateAnswer) -> Boolean)? = null,
 ) {
     val digest = remember(fields, headline) { fieldDigest(fields, headline.orEmpty()) }
@@ -535,6 +560,10 @@ private fun ReceiptBody(
         }
         // Approved, and held until its release time (`core::gate_release`).
         if (held != null) HeldApproval(held, onDecide)
+        // The check that sent the card back: what the board said about it,
+        // and where its result is (`core::gate_checks`). The receipt's line
+        // already names the check.
+        if (failedCheck != null) FailedCheckResult(failedCheck)
         Summary(digest.summary)
         Details(digest.rest, detailsOpenInitially)
         if (reasoning != null) ReasoningDisclosure(reasoning)
@@ -698,24 +727,68 @@ private fun PendingBody(
     }
 }
 
-/** A card's machine checks, one plain line each ("build (CI) — passed"), each with its result's link when it has one. */
+/**
+ * A card's machine checks, one plain line each ("build (CI) — passed"), then
+ * what the board said about a failed one, then its result's link when it has
+ * one — the same order as a receipt's [FailedCheckResult].
+ */
 @Composable
-private fun CheckLines(checks: List<GateCheck>) {
+internal fun CheckLines(checks: List<GateCheck>) {
     if (checks.isEmpty()) return
     Column(modifier = Modifier.testTag("decision-checks"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         checks.forEach { check ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    check.line,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (check.status == CheckStatus.FAILED) SupermessageTheme.colors.danger else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f, fill = false).testTag("decision-check"),
-                )
-                // Through `safe_url` in the core: https only.
-                LinkButton(check.url, label = "Open the result", tag = "decision-check-link")
-            }
+            Text(
+                check.line,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (check.status == CheckStatus.FAILED) SupermessageTheme.colors.danger else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("decision-check"),
+            )
+            check.detail?.let { CheckDetail(it) }
+            CheckResultLink(check.url)
         }
     }
+}
+
+/**
+ * The check that sent a card back, on its receipt: what the board said about
+ * it, then its result's link. The receipt's own line already names the check.
+ */
+@Composable
+internal fun FailedCheckResult(check: GateCheck) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        check.detail?.let { CheckDetail(it) }
+        CheckResultLink(check.url)
+    }
+}
+
+/**
+ * "Open the result", and under it the address in full, so a reader sees where
+ * it goes before following it — as a preview's link does. The URL came
+ * through `safe_url` in the core: https and printable ASCII only.
+ */
+@Composable
+private fun CheckResultLink(url: String?) {
+    if (url == null) return
+    Column {
+        LinkButton(url, label = "Open the result", tag = "decision-check-link")
+        Text(
+            url,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("decision-check-link-url"),
+        )
+    }
+}
+
+/** What the board said about a failed check — "lint: failure". The sender's text, drawn as text. */
+@Composable
+private fun CheckDetail(detail: String) {
+    Text(
+        detail,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("decision-check-detail"),
+    )
 }
 
 /**

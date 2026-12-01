@@ -165,6 +165,8 @@ fn turn_error_card() {
         card.message,
         "You've reached your weekly (7-day) usage limit."
     );
+    assert_eq!(card.harness, "openclaw");
+    assert_eq!(card.retry_hint.as_deref(), Some("Trying again won't help."));
     let lines: Vec<(&str, TurnErrorKind, &str, u32)> = card
         .attempts
         .iter()

@@ -52,6 +52,11 @@ pub const TURN_ERROR_KEY: &str = "dev.agentpod.turn_error";
 /// The highest `schema_version` this parser was written against.
 pub const MAX_KNOWN_SCHEMA_VERSION: f64 = 1.0;
 
+/// [`TurnErrorCard::retry_hint`] when AgentPod says trying again could work.
+pub const RETRY_MAY_HELP: &str = "Trying again may help.";
+/// [`TurnErrorCard::retry_hint`] when AgentPod says it could not.
+pub const RETRY_WONT_HELP: &str = "Trying again won't help.";
+
 /// The provider's own words — the card's body text. Matches the contract.
 pub const MESSAGE_MAX_CHARS: usize = 4_000;
 /// An attempt's words. Matches the contract.
@@ -181,6 +186,11 @@ pub struct TurnErrorCard {
     /// already folded — see [`TurnErrorAttempt::count`]. Empty when the
     /// sender listed none.
     pub attempts: Vec<TurnErrorAttempt>,
+    /// What [`Self::retryable`] says, in the words every host draws:
+    /// [`RETRY_MAY_HELP`] or [`RETRY_WONT_HELP`]. `None` when the sender did
+    /// not say — nothing is guessed from the kind.
+    #[uniffi(default = None)]
+    pub retry_hint: Option<String>,
 }
 
 /// Parse `content[TURN_ERROR_KEY]` — the value under the key, not the whole
@@ -231,6 +241,19 @@ pub fn parse_turn_error(value: &Value) -> Option<TurnErrorCard> {
         model,
         retryable,
         attempts: attempts(object.get("attempts")),
+        retry_hint: retry_hint(retryable),
+    })
+}
+
+/// What `retryable` says, and nothing when it said nothing.
+fn retry_hint(retryable: Option<bool>) -> Option<String> {
+    retryable.map(|retryable| {
+        if retryable {
+            RETRY_MAY_HELP
+        } else {
+            RETRY_WONT_HELP
+        }
+        .to_string()
     })
 }
 
@@ -358,6 +381,24 @@ mod tests {
         assert_eq!(card.provider.as_deref(), Some("kimi-coding"));
         assert_eq!(card.model.as_deref(), Some("k2p6"));
         assert_eq!(card.retryable, Some(false));
+        assert_eq!(card.retry_hint.as_deref(), Some(RETRY_WONT_HELP));
+    }
+
+    #[test]
+    fn retryable_is_said_in_words_and_nothing_is_said_without_it() {
+        let mut payload = krishna();
+        payload["retryable"] = json!(true);
+        let card = parse_turn_error(&payload).unwrap();
+        assert_eq!(card.retry_hint.as_deref(), Some("Trying again may help."));
+
+        payload["retryable"] = json!(false);
+        let card = parse_turn_error(&payload).unwrap();
+        assert_eq!(card.retry_hint.as_deref(), Some("Trying again won't help."));
+
+        // Absent: not guessed from the kind, though a quota rarely clears.
+        payload.as_object_mut().unwrap().remove("retryable");
+        let card = parse_turn_error(&payload).unwrap();
+        assert_eq!(card.retry_hint, None);
     }
 
     #[test]
@@ -550,6 +591,7 @@ mod tests {
             "no dangling separator"
         );
         assert_eq!(card.retryable, None);
+        assert_eq!(card.retry_hint, None, "\"false\" is not false");
         assert!(card.attempts.is_empty());
     }
 

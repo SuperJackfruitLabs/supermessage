@@ -14,6 +14,12 @@ import dev.supermessage.DecisionCard
 import dev.supermessage.RichText
 import dev.supermessage.rememberDecisionAnswers
 import java.time.Instant
+import uniffi.supermessage_core.CheckProvider
+import uniffi.supermessage_core.CheckStatus
+import uniffi.supermessage_core.CustomEventField
+import uniffi.supermessage_core.CustomEventOutcome
+import uniffi.supermessage_core.CustomEventView
+import uniffi.supermessage_core.GateCheck
 
 /** The signature element, and the only place amber appears in this app. */
 @Preview(name = "Card, pending decision", showBackground = true, heightDp = 420)
@@ -147,6 +153,60 @@ internal fun CardWithReasoning() {
             label = "Turn",
             eventType = "dev.agentpod.turn.v1",
             senderName = "Atlas — Platform",
+        )
+    }
+}
+
+/** A turn's record whose tools said their kind and the paths they touched, a quieter line under each row. */
+@Preview(name = "Card, turn with touched paths", showBackground = true, widthDp = 360, heightDp = 320)
+@Composable
+internal fun CardTurnWithPaths() {
+    PreviewGround {
+        DecisionCard(
+            view = CustomEventView.Rendered(
+                fields = listOf(
+                    CustomEventField("Did", "3 things, 1 failed"),
+                    CustomEventField("completed", "Read the config", detail = "read · src/config.ts"),
+                    CustomEventField(
+                        "completed",
+                        "Edit the parser",
+                        detail = "edit · crates/core/src/parse.rs, crates/core/src/lib.rs:12, docs/parser.md +2 more",
+                    ),
+                    CustomEventField("failed", "cargo test -p core", detail = "execute"),
+                ),
+                reasoning = null, newerVersion = false, decision = null, link = null, outcome = null,
+            ),
+            label = "Turn",
+            eventType = "dev.agentpod.turn.v1",
+            senderName = "Atlas — Platform",
+        )
+    }
+}
+
+/** A card of overdue checks a failed check sent back: the receipt, what the board said, and its result's link. */
+@Preview(name = "Card, checks returned with the result", showBackground = true, widthDp = 360, heightDp = 340)
+@Composable
+internal fun CardChecksReturned() {
+    PreviewGround {
+        DecisionCard(
+            view = CustomEventView.Rendered(
+                fields = listOf(CustomEventField("Card", "Ship the sign-in page"), CustomEventField("Stage", "review")),
+                reasoning = null, newerVersion = false, decision = null, link = null,
+                outcome = CustomEventOutcome(
+                    decision = "returned",
+                    decidedBy = null,
+                    summary = "Returned for changes — CI check “build” failed",
+                    prompt = "Checks overdue on “Ship the sign-in page”",
+                    failedCheck = GateCheck(
+                        name = "build", provider = CheckProvider.CI, status = CheckStatus.FAILED,
+                        url = "https://forge.example/acme/app/actions/runs/413",
+                        line = "build (CI) — failed", overridable = false, detail = "lint: failure",
+                    ),
+                ),
+            ),
+            label = "Checks overdue",
+            eventType = "dev.agentpod.checks.waiting.v2",
+            senderName = "Superpipeline — Delivery",
         )
     }
 }

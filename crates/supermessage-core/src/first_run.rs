@@ -85,10 +85,12 @@ pub fn script() -> FirstRunScript {
                 CustomEventField {
                     label: "File".into(),
                     value: "docs/release-notes.md".into(),
+ detail: None,
                 },
                 CustomEventField {
                     label: "Change".into(),
                     value: "Tidy headings, add today's fixes".into(),
+ detail: None,
                 },
             ],
             reasoning: None,
@@ -196,11 +198,13 @@ mod tests {
                 fields: vec![
                     CustomEventField {
                         label: "File".into(),
-                        value: "docs/release-notes.md".into()
+                        value: "docs/release-notes.md".into(),
+                        detail: None,
                     },
                     CustomEventField {
                         label: "Change".into(),
-                        value: "Tidy headings, add today's fixes".into()
+                        value: "Tidy headings, add today's fixes".into(),
+                        detail: None,
                     },
                 ],
                 reasoning: None,

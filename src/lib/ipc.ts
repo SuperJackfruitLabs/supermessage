@@ -822,6 +822,11 @@ export type RichBlock =
 export interface CustomEventField {
   label: string;
   value: string;
+  /**
+   * A quieter line under the row, decided by the core: a turn's tool kind and
+   * the paths it touched ("edit · src/a.rs +2 more"). Absent for every other row.
+   */
+  detail?: string;
 }
 
 /**
@@ -888,6 +893,10 @@ export interface GateCheck {
   line: string;
   /** Whether the card offers Override on it: only a card of overdue checks, on a check pending or failed. */
   overridable: boolean;
+  /** Its result, an `https://` address the core's `safe_url` passed; null without one. */
+  url?: string | null;
+  /** What the board said about a failed check — "lint: failure". Absent when it said nothing. */
+  detail?: string;
 }
 
 /**
@@ -983,6 +992,11 @@ export interface CustomEventOutcome {
    * phone or the board.
    */
   held?: { gateId: string; heldUntil: string };
+  /**
+   * The check whose failure sent a card of overdue checks back (`core::gate_checks`), with what
+   * the board said about it and its result's link. Absent on every other receipt.
+   */
+  failedCheck?: GateCheck;
 }
 
 /**
@@ -1111,10 +1125,16 @@ export interface TurnErrorCard {
   headline: string;
   /** The provider's own words. Never empty. */
   message: string;
+  /** Which harness ran the turn — "openclaw". May be empty. */
   harness: string;
   provider: string | null;
   model: string | null;
   retryable: boolean | null;
+  /**
+   * What `retryable` says, worded by the core: "Trying again may help." or "Trying again won't
+   * help.". Null when the sender did not say.
+   */
+  retryHint: string | null;
   /** The fallback chain, first the model asked for. May be empty. */
   attempts: TurnErrorAttempt[];
 }
