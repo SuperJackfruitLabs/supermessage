@@ -1,4 +1,4 @@
-import { sendGateDecision, sendPermissionAnswer, type CustomEventDecision } from "$lib/ipc";
+import { sendGateDecision, sendPermissionAnswer, sendPermissionAnswerV2, type CustomEventDecision } from "$lib/ipc";
 
 /** Send the answer selected on a dispatch card. */
 export async function sendDecisionReply(
@@ -8,7 +8,13 @@ export async function sendDecisionReply(
   optionId: string,
   comment: string | null = null,
 ): Promise<void> {
-  if (decision.subject !== null) {
+  if (decision.permissionV2) {
+    // A harness permission.v2 is answered bound to the request the card drew
+    // (`dev.agentpod.permission.answer.v2`), referencing its message — never
+    // as a typed name, which the hub cannot tie to what was shown.
+    if (eventId === null) throw new Error("A permission answer needs a confirmed event");
+    await sendPermissionAnswerV2(roomId, decision.permissionV2, optionId, eventId);
+  } else if (decision.subject !== null) {
     if (eventId === null) throw new Error("A gate decision needs a confirmed event");
     await sendGateDecision(roomId, decision.subject, optionId, comment, eventId, decision.prompt);
   } else {

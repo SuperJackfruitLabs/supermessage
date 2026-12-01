@@ -342,6 +342,7 @@
   import { createMemberAvatarCache } from "$lib/stores/memberAvatarCache.svelte";
   import { ownMeta, readerFaces, readersFor, revealsTime, type ItemRow } from "./timeline/rowMeta";
   import { handleMessageBodyAuxClick, handleMessageBodyClick } from "./messageLinks";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { createMediaCache } from "$lib/stores/mediaCache.svelte";
   import { shouldMarkRead } from "./readTracking";
   import { peopleLabel, type RichBlock, type ReplyQuoteView, type TimelineItem } from "$lib/ipc";
@@ -2052,6 +2053,8 @@
                         {formatTime}
                         answeredHere={answeredDecisions.get(item.eventId)}
                         onAnswered={(answer) => answeredDecisions.record(item.eventId, answer)}
+                        onOpenLink={(url) =>
+                          void openUrl(url).catch((err) => console.error("failed to open a preview link", url, err))}
                       />
                       <!--
                         Outside the bordered object, not inside it: the card

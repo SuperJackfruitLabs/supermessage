@@ -9,6 +9,10 @@
     dispatchCardNewerVersion,
     dispatchCardPending,
     dispatchCardPendingDecision,
+    dispatchCardPermissionV2,
+    dispatchCardPermissionV2Decision,
+    dispatchCardPermissionV2Withheld,
+    dispatchCardPermissionV2WithheldDecision,
     dispatchCardResolved,
     dispatchCardWithReasoning,
     message,
@@ -421,6 +425,74 @@
           onDecide={() => Promise.resolve(true)}
           {formatTime}
           answeredHere={{ option: dispatchCardGateDecision.options[1], atMs: Date.now() }}
+        />
+      </DispatchCardFrame>
+  {/snippet}
+</Story>
+
+<!-- A harness permission.v2: the preview drawn before the buttons, each option's reach under it. -->
+<Story
+  name="Permission v2, preview and link"
+  play={async ({ canvasElement }) => {
+    await settled(() => canvasElement.querySelector("[data-testid='decision-preview-link']"));
+    if (canvasElement.querySelector("[data-testid='decision-answer-elsewhere']")) throw new Error("a complete preview is answered here");
+  }}
+>
+  {#snippet template()}
+      <DispatchCardFrame>
+        <DispatchCard
+          view={dispatchCardPermissionV2}
+          decision={dispatchCardPermissionV2Decision}
+          {item}
+          onDecide={() => Promise.resolve(true)}
+          {formatTime}
+          onOpenLink={() => {}}
+        />
+      </DispatchCardFrame>
+  {/snippet}
+</Story>
+
+<!-- A preview the core could not show in full: Reject only, and the note saying where to allow it. -->
+<Story
+  name="Permission v2, allow withheld"
+  play={async ({ canvasElement }) => {
+    await settled(() => canvasElement.querySelector("[data-testid='decision-answer-elsewhere']"));
+    if ([...canvasElement.querySelectorAll("button")].some((b) => b.textContent?.includes("Allow"))) throw new Error("an allow on a withheld preview");
+  }}
+>
+  {#snippet template()}
+      <DispatchCardFrame>
+        <DispatchCard
+          view={dispatchCardPermissionV2Withheld}
+          decision={dispatchCardPermissionV2WithheldDecision}
+          {item}
+          onDecide={() => Promise.resolve(true)}
+          {formatTime}
+        />
+      </DispatchCardFrame>
+  {/snippet}
+</Story>
+
+<!-- Allowing sends the request's own option and settles into the room receipt's words. -->
+<Story
+  name="Permission v2, allowed once"
+  play={async ({ canvasElement }) => {
+    const allow = await settled(() =>
+      [...canvasElement.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Allow once")),
+    );
+    allow.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    const receipt = await settled(() => canvasElement.querySelector("[data-testid='decision-receipt']"));
+    if (!receipt.textContent?.includes("Allowed once by you")) throw new Error("the receipt is not in the room's words");
+  }}
+>
+  {#snippet template()}
+      <DispatchCardFrame>
+        <DispatchCard
+          view={dispatchCardPermissionV2}
+          decision={dispatchCardPermissionV2Decision}
+          {item}
+          onDecide={() => Promise.resolve(true)}
+          {formatTime}
         />
       </DispatchCardFrame>
   {/snippet}

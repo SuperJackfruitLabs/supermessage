@@ -7,6 +7,14 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- On the desktop, an agent's permission request now shows what the agent would do before you
+  answer: the tool, the exact command or input, each file it would write, where, and any link it
+  attached, which opens in your browser. You can allow it from the desktop, once or always as the
+  request offers, where before the desktop could only reject and sent you to your phone or the
+  console. The answer is tied to the exact request you saw. When the request can't be shown in
+  full, the desktop still offers only Reject and says why. After you answer, the card says it is
+  waiting for the agent to confirm, not the board.
+
 ## v0.1.10 — 2026-12-01
 
 - An agent's live answer, reasoning and tool rows are now shown only when they come from a member

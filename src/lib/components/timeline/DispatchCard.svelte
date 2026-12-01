@@ -6,10 +6,11 @@
     TimelineItem,
   } from "$lib/ipc";
   import type { AnsweredDecision } from "$lib/stores/answeredDecisions.svelte";
-  import { answerElsewhere, answeredWhen, arrangeOptions, checkLines, heldLine, optionRole, quorumProgress, receiptOutcome, releaseLine } from "./decisionView";
+  import { answerElsewhere, answeredWhen, arrangeOptions, checkLines, decisionChoices, heldLine, optionCaption, optionRole, quorumProgress, receiptOutcome, releaseLine, waitingLine } from "./decisionView";
   import { cubicOut } from "svelte/easing";
   import InlineFailure from "./InlineFailure.svelte";
   import RequestChangesDialog from "./RequestChangesDialog.svelte";
+  import SubjectPreview from "./SubjectPreview.svelte";
 
   /**
    * The receipt settling in once an answer has landed (iOS
@@ -87,9 +88,14 @@
     answeredHere?: AnsweredDecision | null;
     /** Tells the container an answer landed, so it can hold it across a remount. */
     onAnswered?: (answer: AnsweredDecision) => void;
+    /**
+     * Opens a link a preview carries in the system browser. The container's, so the card reaches
+     * no Tauri plugin itself; absent, a preview's link is drawn as text only.
+     */
+    onOpenLink?: (url: string) => void;
   }
 
-  let { view, decision, item, onDecide, formatTime, answeredHere = null, onAnswered }: Props = $props();
+  let { view, decision, item, onDecide, formatTime, answeredHere = null, onAnswered, onOpenLink }: Props = $props();
 
   let sending = $state(false);
   let failed = $state(false);
@@ -138,7 +144,7 @@
     else void decide(d, option, null);
   }
 
-  const arranged = $derived(decision ? arrangeOptions(decision.options) : null);
+  const arranged = $derived(decision ? arrangeOptions(decisionChoices(decision)) : null);
 </script>
 
                       <div class="dispatch-card {decision && !answered ? 'dispatch-card-pending' : ''}">
@@ -302,9 +308,16 @@
     <p class="mt-1 font-sans text-label font-medium break-words text-ok">
       ✓ {receiptOutcome(answered.option)} · {answeredWhen(answered.atMs, Date.now())}
     </p>
-    <p class="mt-1 font-sans text-meta text-content-muted">Waiting for the board to confirm</p>
+    <p class="mt-1 font-sans text-meta text-content-muted">{waitingLine(decision)}</p>
   </div>
 {:else if decision && arranged}
+  {#if decision.permissionV2}
+    <!--
+      A harness permission.v2: what the agent would do, drawn verbatim before the buttons
+      (`core::permission_v2`), so allowing here allows exactly what was shown.
+    -->
+    <SubjectPreview blocks={decision.permissionV2.subject.preview} onOpen={onOpenLink} />
+  {/if}
   <!--
     The core supplies the decision's subject. Gate answers also need this
     item's Matrix event address; a UI row id is never a wire reference.
@@ -347,6 +360,9 @@
           class="w-full min-w-0 rounded-control bg-signal px-3 py-2 font-sans text-ui font-medium break-words text-signal-soft transition-opacity enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {primary.label}
+          {#if optionCaption(primary)}
+            <span class="block text-meta font-normal opacity-80" data-testid="decision-option-caption">{optionCaption(primary)}</span>
+          {/if}
         </button>
       {/if}
       {#if arranged.secondaries.length > 0 || arranged.rejections.length > 0}
@@ -359,6 +375,9 @@
               class="min-w-0 max-w-full rounded-control border border-border-strong px-3 py-1.5 font-sans text-ui break-words text-content transition-colors enabled:hover:bg-surface-sunken disabled:cursor-not-allowed disabled:opacity-50"
             >
               {option.label}
+              {#if optionCaption(option)}
+                <span class="block text-meta text-content-muted" data-testid="decision-option-caption">{optionCaption(option)}</span>
+              {/if}
             </button>
           {/each}
           {#each arranged.rejections as option, i (i)}
@@ -369,6 +388,9 @@
               class="min-w-0 max-w-full rounded-control px-3 py-1.5 font-sans text-ui break-words text-danger transition-colors enabled:hover:bg-surface-sunken disabled:cursor-not-allowed disabled:opacity-50"
             >
               {option.label}
+              {#if optionCaption(option)}
+                <span class="block text-meta text-content-muted" data-testid="decision-option-caption">{optionCaption(option)}</span>
+              {/if}
             </button>
           {/each}
         </div>

@@ -67,8 +67,8 @@ use crate::commands_oauth::{
 use crate::commands_session::{
     account, blocked_users, direct_room_with, ignore_user, known_people, people_label,
     report_event, report_reason_remaining, report_room, report_user, room_inviter,
-    room_mention_candidates, send_permission_answer, set_room_notification_mode, set_room_pinned,
-    unignore_user,
+    room_mention_candidates, send_permission_answer, send_permission_answer_v2,
+    set_room_notification_mode, set_room_pinned, unignore_user,
 };
 use crate::commands_voice::{
     attachment_mark_voice, attachment_stage_recording, voice_long_enough, voice_recording_spec,
@@ -416,6 +416,7 @@ pub fn run() {
             account,
             people_label,
             send_permission_answer,
+            send_permission_answer_v2,
             notification_permission,
             notification_clear_all,
             notifications_for_roster,

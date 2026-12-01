@@ -842,9 +842,10 @@ export interface CustomEventDecision {
   /**
    * The decision envelope's own shapes (`core::gate_v2`, `core::question_v2`,
    * `core::delivery_v2`, `core::permission_v2`, `core::attention_v2`), absent unless the decision
-   * arrived as one. The desktop draws only `options` — what a decision.v1 or
-   * a plain reply can answer, never an approval of a subject — and reads
-   * these just to say when more is answerable elsewhere.
+   * arrived as one. For a harness permission.v2 the desktop draws the preview and answers with the
+   * request's own options (permission.answer.v2). For the rest it draws only `options` — what a
+   * decision.v1 or a plain reply can answer, never an approval of a subject — and reads these just
+   * to say when more is answerable elsewhere.
    */
   gateV2?: EnvelopeDecision;
   questionV2?: {
@@ -857,8 +858,11 @@ export interface CustomEventDecision {
     approvalRequestId?: string | null;
   };
   deliveryV2?: EnvelopeDecision;
-  /** A harness permission.v2: what the agent would do, and its options by meaning. */
-  permissionV2?: { requestId: string; options: EnvelopeOption[]; approvalsWithheld: string | null };
+  /**
+   * A harness permission.v2 (`core::permission_v2::PermissionV2Decision`): what the agent would do,
+   * drawn verbatim, and its options by meaning. Handed back whole to `sendPermissionAnswerV2`.
+   */
+  permissionV2?: PermissionV2Decision;
   /**
    * A card waiting on a person (attention.v2). Every resume needs a typed
    * instruction, so the desktop answers none of it.
@@ -886,10 +890,47 @@ export interface GateCheck {
   overridable: boolean;
 }
 
+/**
+ * One block of what a person must see before approving (`core::gate_v2::GatePreviewBlock`). Every
+ * string is drawn verbatim: no markdown, no links found in it. A link's `url` passed the core's
+ * check (`https://`, printable ASCII).
+ */
+export type GatePreviewBlock =
+  | { type: "text"; label: string | null; text: string }
+  | { type: "field"; label: string; value: string }
+  | { type: "link"; label: string; url: string };
+
+/** `core::gate_v2::SubjectV2`: the exact thing approved, and the binding the answer copies back. */
+export interface SubjectV2 {
+  binding: { id: string; digest: string };
+  schema: string;
+  preview: GatePreviewBlock[];
+  /** When the producer stops accepting an answer, as it said it; display only. */
+  expiresAt: string | null;
+}
+
+/** `core::permission_v2::PermissionV2Decision`. */
+export interface PermissionV2Decision {
+  requestId: string;
+  title: string;
+  toolKind: string | null;
+  /** In the harness's order. Allowing options are already gone when the preview could not be drawn. */
+  options: EnvelopeOption[];
+  subject: SubjectV2;
+  approvalsWithheld: string | null;
+}
+
 /** A decision-envelope option, as far as the desktop reads it. */
 export interface EnvelopeOption {
   id: string;
   label: string;
+  /** What the option does (`core::gate_v2::GateOptionMeaning`). */
+  meaning?: "approve" | "reject" | "revise" | "choose" | "defer";
+  needsComment?: boolean;
+  /** How far it reaches, when it says. Display only: the producer judges it. */
+  scope?: "once" | "run" | "always";
+  /** Who may take it, when it says. Display only. */
+  requires?: "workspaceAdmin";
   /** Present when the option asks for text or a link before it is sent. */
   input?: { kind: "text" | "url"; label: string; required: boolean; maxLength: number };
 }
@@ -2801,6 +2842,22 @@ export async function peopleLabel(userIds: string[]): Promise<string> {
  */
 export async function sendPermissionAnswer(roomId: string, optionId: string): Promise<void> {
   await invoke<void>("send_permission_answer", { roomId, optionId });
+}
+
+/**
+ * `Session::send_permission_answer_v2`: answers a harness permission.v2 with a
+ * `dev.agentpod.permission.answer.v2` bound to the request the card showed
+ * (`permission`, handed back unchanged), referencing `inReplyTo`, the
+ * permission's own message. The core refuses an option the request did not
+ * offer and an allowing option on a preview it could not show in full.
+ */
+export async function sendPermissionAnswerV2(
+  roomId: string,
+  permission: PermissionV2Decision,
+  optionId: string,
+  inReplyTo: string,
+): Promise<void> {
+  await invoke<void>("send_permission_answer_v2", { roomId, permission, optionId, inReplyTo });
 }
 
 /** What the OS says about posting notifications. */

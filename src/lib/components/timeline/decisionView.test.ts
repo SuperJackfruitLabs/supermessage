@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type { CustomEventDecision } from "$lib/ipc";
 import {
-  ALLOW_ELSEWHERE,
   ANSWER_ELSEWHERE,
   APPROVAL_REQUEST_ELSEWHERE,
   CHOOSE_ELSEWHERE,
@@ -11,13 +10,16 @@ import {
   answeredWhen,
   arrangeOptions,
   checkLines,
+  decisionChoices,
   OVERRIDE_ELSEWHERE,
+  optionCaption,
   optionRole,
   PULL_BACK_ELSEWHERE,
   heldLine,
   quorumProgress,
   receiptOutcome,
   releaseLine,
+  waitingLine,
 } from "./decisionView";
 
 const opt = (id: string, label = id) => ({ id, label });
@@ -88,19 +90,19 @@ describe("answerElsewhere", () => {
     ).toBeNull();
   });
 
-  it("points to a phone or the console for a permission.v2's allow", () => {
-    const allow = { id: "allow_once", label: "Allow once" };
-    const reject = { id: "reject_once", label: "Reject" };
-    const permission = { requestId: "acps_3f0c:12", options: [allow, reject], approvalsWithheld: null };
-    expect(answerElsewhere({ ...base, options: [opt("Reject")], subject: null, permissionV2: permission })).toBe(
-      ALLOW_ELSEWHERE,
-    );
+  it("answers a permission.v2 here in full, and says why when the core withheld its allow", () => {
+    const allow = { id: "allow_once", label: "Allow once", meaning: "approve" as const, scope: "once" as const };
+    const reject = { id: "reject_once", label: "Reject", meaning: "reject" as const, scope: "once" as const };
+    const permission = {
+      requestId: "acps_3f0c:12", title: "Run the migration", toolKind: "execute",
+      options: [allow, reject], approvalsWithheld: null,
+      subject: { binding: { id: "acps_3f0c:12", digest: "sha256:ab" }, schema: "harness-permission/v1", preview: [], expiresAt: null },
+    };
+    expect(answerElsewhere({ ...base, options: [opt("Reject")], subject: null, permissionV2: permission })).toBeNull();
     const withheld = { ...permission, options: [reject], approvalsWithheld: "Answer it in the console to allow it." };
     expect(answerElsewhere({ ...base, options: [opt("Reject")], subject: null, permissionV2: withheld })).toBe(
       "Answer it in the console to allow it.",
     );
-    const rejectOnly = { ...permission, options: [reject] };
-    expect(answerElsewhere({ ...base, options: [opt("Reject")], subject: null, permissionV2: rejectOnly })).toBeNull();
   });
 
   it("points elsewhere for a question bound to a subject", () => {
@@ -239,5 +241,53 @@ describe("machine checks", () => {
 
   it("is nothing on a decision without checks", () => {
     expect(checkLines({ prompt: "Approve?", options: [opt("approve")], subject: "gate_1" })).toEqual([]);
+  });
+});
+
+describe("a permission.v2 on the desktop", () => {
+  const allowOnce = { id: "allow_once", label: "Allow once", meaning: "approve" as const, scope: "once" as const };
+  const allowAlways = { id: "allow_always", label: "Allow always", meaning: "approve" as const, scope: "always" as const };
+  const rejectOnce = { id: "reject_once", label: "Reject", meaning: "reject" as const, scope: "once" as const };
+  const rejectAlways = { id: "reject_always", label: "Reject always", meaning: "reject" as const, scope: "always" as const };
+  const permission = {
+    requestId: "acps_3f0c:12", title: "Run the migration", toolKind: "execute",
+    options: [allowOnce, allowAlways, rejectOnce, rejectAlways], approvalsWithheld: null,
+    subject: { binding: { id: "acps_3f0c:12", digest: "sha256:ab" }, schema: "harness-permission/v1", preview: [], expiresAt: null },
+  };
+  const decision: CustomEventDecision = {
+    prompt: "Allow Run the migration?", subject: null, options: [opt("Reject")], permissionV2: permission,
+  };
+
+  it("offers the request's own options, not the plain-reply ones", () => {
+    expect(decisionChoices(decision).map((o) => o.id)).toEqual(["allow_once", "allow_always", "reject_once", "reject_always"]);
+    expect(decisionChoices({ ...decision, permissionV2: undefined })).toEqual([opt("Reject")]);
+  });
+
+  it("lays out by meaning: an allow leads, rejections last", () => {
+    const arranged = arrangeOptions(decisionChoices(decision));
+    expect(arranged.primary?.id).toBe("allow_once");
+    expect(arranged.secondaries.map((o) => o.id)).toEqual(["allow_always"]);
+    expect(arranged.rejections.map((o) => o.id)).toEqual(["reject_once", "reject_always"]);
+  });
+
+  it("captions each option's reach and who may take it", () => {
+    expect(optionCaption(allowOnce)).toBe("Once");
+    expect(optionCaption(allowAlways)).toBe("Always");
+    expect(optionCaption({ ...allowOnce, scope: "run" as const })).toBe("For this run");
+    expect(optionCaption({ ...allowOnce, requires: "workspaceAdmin" as const })).toBe("Once · Admins only");
+    expect(optionCaption(opt("Reject"))).toBeNull();
+  });
+
+  it("says the answer in the room receipt's words", () => {
+    expect(receiptOutcome(allowOnce)).toBe("Allowed once by you");
+    expect(receiptOutcome(allowAlways)).toBe("Allowed always by you");
+    expect(receiptOutcome({ ...allowOnce, scope: "run" as const })).toBe("Allowed for this run by you");
+    expect(receiptOutcome(rejectOnce)).toBe("Rejected by you");
+    expect(receiptOutcome(rejectAlways)).toBe("Rejected always by you");
+  });
+
+  it("is confirmed by the agent's host, a gate by its board", () => {
+    expect(waitingLine(decision)).toBe("Waiting for the agent to confirm");
+    expect(waitingLine({ ...decision, subject: "gate_1", permissionV2: undefined })).toBe("Waiting for the board to confirm");
   });
 });
