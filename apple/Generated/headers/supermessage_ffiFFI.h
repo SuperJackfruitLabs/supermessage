@@ -482,6 +482,11 @@ RustBuffer uniffi_supermessage_ffi_fn_method_core_media_audio(void*_Nonnull ptr,
 RustBuffer uniffi_supermessage_ffi_fn_method_core_media_fetch(void*_Nonnull ptr, RustBuffer event_id, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_MEDIA_FILE
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_MEDIA_FILE
+RustBuffer uniffi_supermessage_ffi_fn_method_core_media_file(void*_Nonnull ptr, RustBuffer event_id, RustBuffer cache_dir, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_MEMBER_AVATAR
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_FN_METHOD_CORE_MEMBER_AVATAR
 RustBuffer uniffi_supermessage_ffi_fn_method_core_member_avatar(void*_Nonnull ptr, RustBuffer mxc_uri, RustCallStatus *_Nonnull out_status
@@ -2054,6 +2059,12 @@ uint16_t uniffi_supermessage_ffi_checksum_method_core_media_audio(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_MEDIA_FETCH
 #define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_MEDIA_FETCH
 uint16_t uniffi_supermessage_ffi_checksum_method_core_media_fetch(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_MEDIA_FILE
+#define UNIFFI_FFIDEF_UNIFFI_SUPERMESSAGE_FFI_CHECKSUM_METHOD_CORE_MEDIA_FILE
+uint16_t uniffi_supermessage_ffi_checksum_method_core_media_file(void
     
 );
 #endif

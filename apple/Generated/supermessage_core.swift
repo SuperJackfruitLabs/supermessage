@@ -3895,6 +3895,118 @@ public func FfiConverterTypeLiveActivityToken_lower(_ value: LiveActivityToken) 
 
 
 /**
+ * A media message's file on this device, for a host that opens, previews or
+ * shares files by path.
+ */
+public struct MediaFile {
+    /**
+     * Where the decrypted file is, inside the folder the host chose.
+     */
+    public var path: String
+    /**
+     * Its name, as the sender gave it and made safe (see [`safe_filename`]).
+     */
+    public var filename: String
+    /**
+     * The type the sender declared. A claim, not a fact: a viewer should
+     * still judge the bytes.
+     */
+    public var mimetype: String?
+    /**
+     * Its size on disk, in bytes.
+     */
+    public var size: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Where the decrypted file is, inside the folder the host chose.
+         */path: String, 
+        /**
+         * Its name, as the sender gave it and made safe (see [`safe_filename`]).
+         */filename: String, 
+        /**
+         * The type the sender declared. A claim, not a fact: a viewer should
+         * still judge the bytes.
+         */mimetype: String?, 
+        /**
+         * Its size on disk, in bytes.
+         */size: UInt64) {
+        self.path = path
+        self.filename = filename
+        self.mimetype = mimetype
+        self.size = size
+    }
+}
+
+
+
+extension MediaFile: Equatable, Hashable {
+    public static func ==(lhs: MediaFile, rhs: MediaFile) -> Bool {
+        if lhs.path != rhs.path {
+            return false
+        }
+        if lhs.filename != rhs.filename {
+            return false
+        }
+        if lhs.mimetype != rhs.mimetype {
+            return false
+        }
+        if lhs.size != rhs.size {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(path)
+        hasher.combine(filename)
+        hasher.combine(mimetype)
+        hasher.combine(size)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMediaFile: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MediaFile {
+        return
+            try MediaFile(
+                path: FfiConverterString.read(from: &buf), 
+                filename: FfiConverterString.read(from: &buf), 
+                mimetype: FfiConverterOptionString.read(from: &buf), 
+                size: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MediaFile, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterString.write(value.filename, into: &buf)
+        FfiConverterOptionString.write(value.mimetype, into: &buf)
+        FfiConverterUInt64.write(value.size, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaFile_lift(_ buf: RustBuffer) throws -> MediaFile {
+    return try FfiConverterTypeMediaFile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMediaFile_lower(_ value: MediaFile) -> RustBuffer {
+    return FfiConverterTypeMediaFile.lower(value)
+}
+
+
+/**
  * Media metadata projected from an `m.image`/`m.file`/`m.audio`/`m.video`
  * message's `MessageType` (see `core::timeline::media_meta`) — deliberately
  * never the media's bytes themselves. `TimelineItemDto` streams to the

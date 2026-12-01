@@ -219,6 +219,8 @@ fun Timeline(
     onDelete: suspend (row: TimelineRowDto) -> Boolean = { false },
     onSwipeReply: (row: TimelineRowDto) -> Unit = {},
     onReport: (row: TimelineRowDto) -> Unit = {},
+    /** Open a picture's or a file's whole file in another app ([openReceivedFile]). */
+    onOpenMedia: (row: TimelineRowDto) -> Unit = {},
     reportingRowId: String? = null,
     imageUri: (eventId: String) -> String? = { null },
     faceUri: (mxcUri: String) -> String? = { null },
@@ -500,6 +502,9 @@ fun Timeline(
                 // `canReplyOrReact`, a reveal needs a time to show).
                 val row = display.row
                 val hasMenu = !messageMenuActions(row).isEmpty
+                // A picture or a file opens on a tap; its long press is still the menu.
+                val opens = row.item.eventId != null &&
+                    (row.view is ItemView.Image || row.view is ItemView.MediaFile)
                 val time = revealedTime(row, ::clockLabel)
                 // A quote the core hides (D6, `hidesQuote`), or does not draw at all (a
                 // thread's fallback), has no jump.
@@ -526,14 +531,15 @@ fun Timeline(
                         onDecide = { answer -> onDecide(row, answer) },
                         decisionAnswers = decisionAnswers,
                         modifier = (
-                            if (hasMenu) {
+                            if (hasMenu || opens) {
                                 rowModifier
                                     .then(
                                         if (reportOrigin == row.item.id) Modifier.focusRequester(reportReturn) else Modifier,
                                     )
                                     .combinedClickable(
-                                        onClick = {},
-                                        onLongClick = { menuFor = row.item.id },
+                                        onClickLabel = if (opens) "Open" else null,
+                                        onClick = { if (opens) onOpenMedia(row) },
+                                        onLongClick = if (hasMenu) ({ menuFor = row.item.id }) else null,
                                     )
                             } else {
                                 rowModifier

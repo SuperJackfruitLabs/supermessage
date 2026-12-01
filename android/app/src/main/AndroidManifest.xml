@@ -57,6 +57,20 @@
         android:allowBackup="false"
         android:theme="@style/Theme.Supermessage">
         <!--
+          Hands a received file (ReceivedFiles.kt) to the app the reader
+          chose, with a read grant for that one file. Not exported: no app can
+          reach it except through a grant this app gives.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/received_files" />
+        </provider>
+        <!--
           configChanges suppresses activity recreation on rotation. This is
           load-bearing, not incidental: it is what makes spec §4.2 rule 2
           necessary at all — RootScaffold recomputes pane count from measured

@@ -65,6 +65,19 @@ extension AudioFetching {
     public func mediaAudio(eventId: String, opusInCaf: Bool) async throws -> PlayableAudio? { nil }
 }
 
+/// `MediaFiles`.
+public protocol MediaFileFetching: Sendable {
+    /// A media message's whole file, decrypted into `cacheDir`. `nil` when
+    /// `eventId` is not a media message in the open room.
+    func mediaFile(eventId: String, cacheDir: String) async throws -> MediaFile?
+}
+
+extension MediaFileFetching {
+    /// A seam with no files behind it: nothing opens, which is what a preview
+    /// or a stub that never asked for a file should show.
+    public func mediaFile(eventId: String, cacheDir: String) async throws -> MediaFile? { nil }
+}
+
 /// `RoomsStore`.
 public protocol RoomsSnapshotting: Sendable {
     func roomsSnapshot() async throws -> RoomsSnapshot
@@ -355,7 +368,8 @@ extension AccountLinking {
 /// composition rather than one flat protocol is what keeps each store's
 /// dependency honest: `MediaCache` takes `any MediaFetching` and cannot
 /// reach a room list through it.
-public typealias SessionClient = AvatarFetching & MediaFetching & AudioFetching & RoomsSnapshotting
+public typealias SessionClient = AvatarFetching & MediaFetching & MediaFileFetching & AudioFetching
+    & RoomsSnapshotting
     & SpaceSelecting & AttachmentStaging & TimelineSubscribing & SessionAuthenticating
     & MessageSending & RoomMembership & RoomAdministering & AccountDirectory
     & NotificationAnswering & SafetyActions & TurnFetching & AccountLinking & OAuthSigningIn

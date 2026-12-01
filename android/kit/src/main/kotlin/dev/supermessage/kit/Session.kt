@@ -16,6 +16,7 @@ import dev.supermessage.kit.stores.SpacesStore
 import dev.supermessage.kit.stores.StagedAttachment
 import dev.supermessage.kit.stores.TimelineStore
 import dev.supermessage.kit.stores.TypingStore
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -36,6 +37,7 @@ import uniffi.supermessage_core.AccountDto
 import uniffi.supermessage_core.Mentionable
 import uniffi.supermessage_core.NotificationMode
 import uniffi.supermessage_core.PersonDto
+import uniffi.supermessage_core.MediaFile
 import uniffi.supermessage_core.PlayableAudio
 import uniffi.supermessage_core.Acknowledgement
 import uniffi.supermessage_core.RoomCast
@@ -1196,6 +1198,21 @@ class Session(
      */
     suspend fun playableAudio(eventId: String): PlayableAudio? =
         client.mediaAudio(eventId = eventId, opusInCaf = false)
+
+    /**
+     * A received picture's or file's whole file, decrypted into [folder], for
+     * another app to open or for the share sheet. `null` when it is not a
+     * media message in the open room or could not be fetched. [folder] holds
+     * decrypted copies: the app keeps it in its cache and empties it at
+     * sign-out.
+     */
+    suspend fun receivedFile(eventId: String, folder: File): MediaFile? = try {
+        client.mediaFile(eventId = eventId, cacheDir = folder.path)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
 
     /** Everyone this account shares a room with, agents first. */
     suspend fun people(): List<PersonDto> = try {

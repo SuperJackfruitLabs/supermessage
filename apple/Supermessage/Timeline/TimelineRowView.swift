@@ -53,6 +53,9 @@ struct TimelineRowView: View {
     /// Jump to the message this one quotes. `nil` where there is nowhere to
     /// jump — a preview, a context-menu lift.
     var onQuoteTap: (() -> Void)?
+    /// Open a picture's or a file's whole file (QuickLook). `nil` where there
+    /// is nothing to open from — a context-menu lift, a local echo.
+    var onOpen: (() -> Void)?
     /// Answering a decision on a suite event. Separate from `onReact` because
     /// a reaction annotates an event and a decision resolves something on
     /// another plane — the row cannot supply the latter's subject, so the card
@@ -178,10 +181,11 @@ struct TimelineRowView: View {
         case let .image(alt, width, height, caption):
             ImageRow(
                 row: row, named: named, alt: alt, width: width, height: height, caption: caption,
-                media: media)
+                media: media, onOpen: onOpen)
 
         case let .mediaFile(label, filename, size, _):
-            MediaFileRow(label: label, filename: filename, size: size, isOwn: item.isOwn)
+            MediaFileRow(
+                label: label, filename: filename, size: size, isOwn: item.isOwn, onOpen: onOpen)
 
         // A voice note, or any audio: a player on the sender's side. See
         // `VoiceNoteBubble`. `transcript` is what the note said, drawn under
@@ -722,6 +726,8 @@ private struct ImageRow: View {
     /// one message, the way it was sent.
     let caption: String?
     let media: MediaCache
+    /// Opens the whole picture, where it can be zoomed and shared.
+    var onOpen: (() -> Void)? = nil
 
     /// The picture, once it arrives. `nil` while loading *and* when there is
     /// nothing to show — `media.hasFailed` is what separates those.
@@ -766,7 +772,11 @@ private struct ImageRow: View {
                 }
             }
             .frame(maxWidth: 320)
+            .contentShape(Rectangle())
+            .onTapGesture { onOpen?() }
             .accessibilityLabel(alt)
+            .accessibilityAddTraits(onOpen == nil ? [] : [.isButton])
+            .accessibilityHint(onOpen == nil ? "" : "Opens the picture")
             if let caption {
                 Text(caption)
                     .font(Theme.body)
@@ -880,6 +890,8 @@ private struct MediaFileRow: View {
     /// Your own file sits on your side, as your bubbles do — which is also
     /// where its transcript, when it is a voice note, is drawn under it.
     var isOwn = false
+    /// Opens the whole file in QuickLook, which reads, plays and shares it.
+    var onOpen: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -893,6 +905,11 @@ private struct MediaFileRow: View {
         .background(
             isOwn ? AnyShapeStyle(Theme.accent.opacity(0.13)) : AnyShapeStyle(Theme.surfaceRaised),
             in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .onTapGesture { onOpen?() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(onOpen == nil ? [] : [.isButton])
+        .accessibilityHint(onOpen == nil ? "" : "Opens the file")
         .frame(maxWidth: .infinity, alignment: isOwn ? .trailing : .leading)
         .padding(.vertical, 6)
     }

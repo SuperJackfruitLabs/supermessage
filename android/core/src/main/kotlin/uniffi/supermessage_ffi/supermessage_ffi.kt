@@ -59,6 +59,7 @@ import uniffi.supermessage_core.FfiConverterTypeGateV2Decision
 import uniffi.supermessage_core.FfiConverterTypeLiveActivityToken
 import uniffi.supermessage_core.FfiConverterTypeLiveActivityTokenKind
 import uniffi.supermessage_core.FfiConverterTypeMatrixLinkTarget
+import uniffi.supermessage_core.FfiConverterTypeMediaFile
 import uniffi.supermessage_core.FfiConverterTypeMentionable
 import uniffi.supermessage_core.FfiConverterTypeNeedsYouInbox
 import uniffi.supermessage_core.FfiConverterTypeNewRoomNotice
@@ -113,6 +114,7 @@ import uniffi.supermessage_core.GateV2Decision
 import uniffi.supermessage_core.LiveActivityToken
 import uniffi.supermessage_core.LiveActivityTokenKind
 import uniffi.supermessage_core.MatrixLinkTarget
+import uniffi.supermessage_core.MediaFile
 import uniffi.supermessage_core.Mentionable
 import uniffi.supermessage_core.NeedsYouInbox
 import uniffi.supermessage_core.NewRoomNotice
@@ -177,6 +179,7 @@ import uniffi.supermessage_core.RustBuffer as RustBufferGateV2Decision
 import uniffi.supermessage_core.RustBuffer as RustBufferLiveActivityToken
 import uniffi.supermessage_core.RustBuffer as RustBufferLiveActivityTokenKind
 import uniffi.supermessage_core.RustBuffer as RustBufferMatrixLinkTarget
+import uniffi.supermessage_core.RustBuffer as RustBufferMediaFile
 import uniffi.supermessage_core.RustBuffer as RustBufferMentionable
 import uniffi.supermessage_core.RustBuffer as RustBufferNeedsYouInbox
 import uniffi.supermessage_core.RustBuffer as RustBufferNewRoomNotice
@@ -1290,6 +1293,8 @@ internal open class UniffiVTableCallbackInterfaceHostSecretStore(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1384,6 +1389,8 @@ internal interface UniffiLib : Library {
     fun uniffi_supermessage_ffi_fn_method_core_media_audio(`ptr`: Pointer,`eventId`: RustBuffer.ByValue,`opusInCaf`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_method_core_media_fetch(`ptr`: Pointer,`eventId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    fun uniffi_supermessage_ffi_fn_method_core_media_file(`ptr`: Pointer,`eventId`: RustBuffer.ByValue,`cacheDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_supermessage_ffi_fn_method_core_member_avatar(`ptr`: Pointer,`mxcUri`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1971,6 +1978,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_media_fetch(
     ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_media_file(
+    ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_member_avatar(
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_notification_for(
@@ -2427,7 +2436,10 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_supermessage_ffi_checksum_method_core_media_audio() != 15242.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_supermessage_ffi_checksum_method_core_media_fetch() != 27382.toShort()) {
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_media_fetch() != 32356.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_media_file() != 24272.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_member_avatar() != 39314.toShort()) {
@@ -3267,16 +3279,24 @@ public interface CoreInterface {
     fun `mediaAudio`(`eventId`: kotlin.String, `opusInCaf`: kotlin.Boolean): PlayableAudio?
     
     /**
-     * An event's media as a `data:` URI, fetched and decrypted.
-     *
-     * There is deliberately no `media_download` here, unlike the desktop
-     * host. That command exists to open a *save panel* and write the bytes to
-     * a path the person chooses — a desktop gesture. On iOS the host fetches
-     * with this and hands the result to a share sheet, which is the platform's
-     * own answer to the same question and needs no file picker crossing the
-     * FFI.
+     * An event's media as a `data:` URI: a 640px thumbnail of an image, and
+     * `None` for anything that is not an image. For the file itself, see
+     * [`Self::media_file`].
      */
     fun `mediaFetch`(`eventId`: kotlin.String): kotlin.String?
+    
+    /**
+     * A media message's whole file, fetched, decrypted and written into
+     * `cache_dir`, for QuickLook, a share sheet or another app to open by
+     * path. `None` when `event_id` is not a media message in the focused
+     * room.
+     *
+     * There is deliberately no `media_download` here, unlike the desktop
+     * host: that one opens a save panel, a desktop gesture. A phone saves or
+     * shares from this file with its own sheet. The folder is the host's to
+     * choose and to empty at sign-out; it holds decrypted copies.
+     */
+    fun `mediaFile`(`eventId`: kotlin.String, `cacheDir`: kotlin.String): MediaFile?
     
     /**
      * A member's avatar as a `data:` URI, given its `mxc:` URI.
@@ -4351,14 +4371,9 @@ open class Core: Disposable, AutoCloseable, CoreInterface {
 
     
     /**
-     * An event's media as a `data:` URI, fetched and decrypted.
-     *
-     * There is deliberately no `media_download` here, unlike the desktop
-     * host. That command exists to open a *save panel* and write the bytes to
-     * a path the person chooses — a desktop gesture. On iOS the host fetches
-     * with this and hands the result to a share sheet, which is the platform's
-     * own answer to the same question and needs no file picker crossing the
-     * FFI.
+     * An event's media as a `data:` URI: a 640px thumbnail of an image, and
+     * `None` for anything that is not an image. For the file itself, see
+     * [`Self::media_file`].
      */
     @Throws(FfiException::class)override fun `mediaFetch`(`eventId`: kotlin.String): kotlin.String? {
             return FfiConverterOptionalString.lift(
@@ -4366,6 +4381,30 @@ open class Core: Disposable, AutoCloseable, CoreInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_media_fetch(
         it, FfiConverterString.lower(`eventId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A media message's whole file, fetched, decrypted and written into
+     * `cache_dir`, for QuickLook, a share sheet or another app to open by
+     * path. `None` when `event_id` is not a media message in the focused
+     * room.
+     *
+     * There is deliberately no `media_download` here, unlike the desktop
+     * host: that one opens a save panel, a desktop gesture. A phone saves or
+     * shares from this file with its own sheet. The folder is the host's to
+     * choose and to empty at sign-out; it holds decrypted copies.
+     */
+    @Throws(FfiException::class)override fun `mediaFile`(`eventId`: kotlin.String, `cacheDir`: kotlin.String): MediaFile? {
+            return FfiConverterOptionalTypeMediaFile.lift(
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_media_file(
+        it, FfiConverterString.lower(`eventId`),FfiConverterString.lower(`cacheDir`),_status)
 }
     }
     )
@@ -7703,6 +7742,38 @@ public object FfiConverterOptionalTypeMatrixLinkTarget: FfiConverterRustBuffer<M
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeMediaFile: FfiConverterRustBuffer<MediaFile?> {
+    override fun read(buf: ByteBuffer): MediaFile? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeMediaFile.read(buf)
+    }
+
+    override fun allocationSize(value: MediaFile?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeMediaFile.allocationSize(value)
+        }
+    }
+
+    override fun write(value: MediaFile?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeMediaFile.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeNewRoomNotice: FfiConverterRustBuffer<NewRoomNotice?> {
     override fun read(buf: ByteBuffer): NewRoomNotice? {
         if (buf.get().toInt() == 0) {
@@ -8675,6 +8746,10 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
         }
     }
 }
+
+
+
+
 
 
 
