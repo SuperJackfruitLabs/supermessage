@@ -24,6 +24,9 @@
 //! - [`answer_request`] builds `dev.agentpod.permission.answer.v2`: the
 //!   request, the option, the binding `{id, digest}` copied from what the
 //!   reader was shown, and an `m.reference` to the prose message.
+//!   [`reject_request`] builds the same answer for a notification's Reject
+//!   (`crate::notification::PermissionAnswersV2`), through the same
+//!   [`answer_content`].
 //! - [`resolved_permissions`] reads the hub's `dev.agentpod.permission.outcome.v1`
 //!   and closes the card it references — v2 or v1 — with a receipt.
 //!
@@ -43,9 +46,10 @@ use crate::dto::{TimelineItemDto, TimelineRow};
 use crate::error::{CoreError, CoreResult};
 use crate::gate_v2::{
     id_field, offerable, parse_bound_subject, parse_scope_requires, GateOptionMeaning,
-    GateOptionV2, OptionScope, Subject, SubjectV2, HARNESS_PERMISSION_SCHEMA, OPTIONS_MAX,
-    OPTION_LABEL_MAX_CHARS,
+    GateOptionV2, GateSubjectBinding, OptionScope, Subject, SubjectV2, HARNESS_PERMISSION_SCHEMA,
+    OPTIONS_MAX, OPTION_LABEL_MAX_CHARS,
 };
+use crate::notification::PermissionAnswersV2;
 
 /// The `suite_event_type` marker on a permission.v2 prose message, and the
 /// event type its card is registered under.
@@ -290,18 +294,71 @@ pub(crate) fn answer_request(
             "this card could not show everything the agent would do".into(),
         ));
     }
+    answer_content(
+        &permission.request_id,
+        &option.id,
+        &option.label,
+        &permission.subject.binding,
+        in_reply_to,
+    )
+}
+
+/// A notification's Reject as a permission.answer.v2's `content` — the same
+/// bytes [`answer_request`] builds for that option from the card, since both
+/// go through [`answer_content`].
+///
+/// `answers` came back from a notification's user info, so it is checked for
+/// what a valid request always gives it: a request, an option, a label, a
+/// digest, and a binding for the same request. It carries no meaning — the
+/// notification chose a reject-once option when it was posted
+/// (`crate::notification::permission_v2_answers`) — and the hub judges the
+/// rest, as it does a card's answer.
+pub(crate) fn reject_request(
+    answers: &PermissionAnswersV2,
+    in_reply_to: &str,
+) -> CoreResult<Value> {
+    if answers.request_id.is_empty() {
+        return Err(CoreError::Protocol("an answer needs a request".into()));
+    }
+    if answers.reject_option_id.is_empty() || answers.reject_label.trim().is_empty() {
+        return Err(CoreError::Protocol("an answer needs an option".into()));
+    }
+    if answers.subject.id != answers.request_id || answers.subject.digest.is_empty() {
+        return Err(CoreError::Protocol(
+            "an answer must be bound to its request".into(),
+        ));
+    }
+    answer_content(
+        &answers.request_id,
+        &answers.reject_option_id,
+        &answers.reject_label,
+        &answers.subject,
+        in_reply_to,
+    )
+}
+
+/// The one shape of a permission.answer.v2 on the wire, for the card's answer
+/// and a notification's alike: the request, the option, its label as `body`,
+/// the binding copied back, and the `m.reference` to the prose message.
+fn answer_content(
+    request_id: &str,
+    option_id: &str,
+    label: &str,
+    subject: &GateSubjectBinding,
+    in_reply_to: &str,
+) -> CoreResult<Value> {
     let event_id = matrix_sdk::ruma::EventId::parse(in_reply_to)
         .map_err(|e| CoreError::Protocol(e.to_string()))?;
     Ok(serde_json::json!({
         "msgtype": "m.text",
-        "body": option.label.trim(),
+        "body": label.trim(),
         "schema_version": 1,
         "suite_event_type": PERMISSION_ANSWER_V2_SUITE_TYPE,
-        "request_id": permission.request_id,
-        "option_id": option.id,
+        "request_id": request_id,
+        "option_id": option_id,
         "subject": {
-            "id": permission.subject.binding.id,
-            "digest": permission.subject.binding.digest,
+            "id": subject.id,
+            "digest": subject.digest,
         },
         "m.relates_to": {
             "rel_type": "m.reference",
@@ -901,6 +958,60 @@ mod tests {
     fn an_answer_must_reference_the_permission_event() {
         let permission = v2(&request());
         assert!(answer_request(&permission, "reject_once", "not-an-event").is_err());
+    }
+
+    /// What a notification for the corpus's permission carries.
+    fn notified() -> PermissionAnswersV2 {
+        crate::notification::permission_v2_answers(&v2(&request()))
+            .expect("the corpus's permission has one reject-once option")
+    }
+
+    /// Mutation seen failing: dropping the `request_id.is_empty()` guard in
+    /// `permission_v2_answers` failed it.
+    #[test]
+    fn a_permission_with_no_request_offers_no_reject_from_a_notification() {
+        let mut permission = v2(&request());
+        assert!(crate::notification::permission_v2_answers(&permission).is_some());
+        permission.request_id.clear();
+        assert_eq!(
+            crate::notification::permission_v2_answers(&permission),
+            None
+        );
+    }
+
+    /// Mutation seen failing: sending the option id as `body` in
+    /// `reject_request`, instead of going through `answer_content`, failed it.
+    #[test]
+    fn a_notifications_reject_is_byte_for_byte_the_cards() {
+        let permission = v2(&request());
+        let from_card = answer_request(&permission, "reject_once", PERMISSION_EVENT).unwrap();
+        assert_eq!(
+            reject_request(&notified(), PERMISSION_EVENT).unwrap(),
+            from_card
+        );
+        // And that is the corpus's own reject answer.
+        let accepts = cases(PERMISSION_ANSWER_V2_SUITE_TYPE, "accept");
+        assert_eq!(from_card, accepts[1].1, "{}", accepts[1].0);
+    }
+
+    #[test]
+    fn a_notifications_reject_must_be_whole_and_bound_to_its_request() {
+        assert!(reject_request(&notified(), "not-an-event").is_err());
+        let broken: [fn(&mut PermissionAnswersV2); 5] = [
+            |a| a.request_id.clear(),
+            |a| a.reject_option_id.clear(),
+            |a| a.reject_label = "  ".into(),
+            |a| a.subject.digest.clear(),
+            |a| a.subject.id = "acps_3f0c:13".into(),
+        ];
+        for (index, breaks) in broken.iter().enumerate() {
+            let mut answers = notified();
+            breaks(&mut answers);
+            assert!(
+                reject_request(&answers, PERMISSION_EVENT).is_err(),
+                "{index}: {answers:?}"
+            );
+        }
     }
 
     // ---- permission.outcome.v1 --------------------------------------------

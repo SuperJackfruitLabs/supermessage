@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use supermessage_core::error::CoreResult;
 use supermessage_core::gate_v2::GateV2Decision;
+use supermessage_core::notification::PermissionAnswersV2;
 use supermessage_core::notification_policy::{self, NotificationAnswer, NotificationResponse};
 use supermessage_core::session::Session;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -65,6 +66,14 @@ pub trait Answerer: Send + Sync {
         comment: Option<&str>,
         in_reply_to: &str,
     ) -> impl Future<Output = CoreResult<()>> + Send;
+
+    /// A harness permission.v2's bound reject (`Session::send_permission_reject_v2_to`).
+    fn permission_reject_v2(
+        &self,
+        room_id: &str,
+        answers: &PermissionAnswersV2,
+        in_reply_to: &str,
+    ) -> impl Future<Output = CoreResult<()>> + Send;
 }
 
 impl Answerer for Session {
@@ -98,6 +107,16 @@ impl Answerer for Session {
         in_reply_to: &str,
     ) -> CoreResult<()> {
         self.send_gate_decision_v2_to(room_id, gate, option_id, comment, in_reply_to)
+            .await
+    }
+
+    async fn permission_reject_v2(
+        &self,
+        room_id: &str,
+        answers: &PermissionAnswersV2,
+        in_reply_to: &str,
+    ) -> CoreResult<()> {
+        self.send_permission_reject_v2_to(room_id, answers, in_reply_to)
             .await
     }
 }
@@ -239,6 +258,15 @@ async fn send(answer: &NotificationAnswer, answerer: &impl Answerer) -> CoreResu
                 .gate_v2(room_id, gate, option_id, comment.as_deref(), gate_event_id)
                 .await
         }
+        NotificationAnswer::PermissionRejectV2 {
+            room_id,
+            permission_event_id,
+            answers,
+        } => {
+            answerer
+                .permission_reject_v2(room_id, answers, permission_event_id)
+                .await
+        }
     }
 }
 
@@ -251,7 +279,7 @@ mod tests {
     use supermessage_core::notification::NotificationCategory;
     use supermessage_core::notification_policy::{
         PlannedNotification, ACTION_ALLOW_ONCE, ACTION_APPROVE_GATE, ACTION_REJECT,
-        ACTION_REJECT_GATE,
+        ACTION_REJECT_GATE, ACTION_REJECT_PERMISSION_V2,
     };
 
     /// The account the tests' notes are posted for and the session is signed in as.
@@ -333,6 +361,22 @@ mod tests {
             ))
             .await
         }
+        async fn permission_reject_v2(
+            &self,
+            room_id: &str,
+            answers: &PermissionAnswersV2,
+            in_reply_to: &str,
+        ) -> CoreResult<()> {
+            self.outcome(format!(
+                "permission.v2 {room_id} {} {} {} {}#{} {in_reply_to}",
+                answers.request_id,
+                answers.reject_option_id,
+                answers.reject_label,
+                answers.subject.id,
+                answers.subject.digest
+            ))
+            .await
+        }
     }
 
     impl Opener for Recording {
@@ -370,6 +414,25 @@ mod tests {
                 reject_option_id: "reject".into(),
             }),
             gate: None,
+            permission_v2: None,
+        }
+    }
+
+    /// A harness permission.v2's note: Reject only, bound to its request.
+    fn permission_v2_note() -> PlannedNotification {
+        PlannedNotification {
+            category: NotificationCategory::PermissionReject,
+            permission: None,
+            permission_v2: Some(PermissionAnswersV2 {
+                request_id: "acps_1:3".into(),
+                reject_option_id: "reject_once".into(),
+                reject_label: "Reject".into(),
+                subject: supermessage_core::gate_v2::GateSubjectBinding {
+                    id: "acps_1:3".into(),
+                    digest: "sha256:3".into(),
+                },
+            }),
+            ..permission_note()
         }
     }
 
@@ -389,6 +452,7 @@ mod tests {
                 option_ids: options.iter().map(|o| o.to_string()).collect(),
                 v2: None,
             }),
+            permission_v2: None,
         }
     }
 
@@ -418,6 +482,41 @@ mod tests {
         let rec = Arc::new(Recording::default());
         press(&rec, ACTION_REJECT, &permission_note()).await;
         assert_eq!(*rec.sent.lock().unwrap(), ["permission !r:x reject"]);
+    }
+
+    #[tokio::test]
+    async fn a_permission_v2_reject_sends_the_bound_answer_referencing_the_request() {
+        let rec = Arc::new(Recording::default());
+        press(&rec, ACTION_REJECT_PERMISSION_V2, &permission_v2_note()).await;
+        assert_eq!(
+            *rec.sent.lock().unwrap(),
+            ["permission.v2 !r:x acps_1:3 reject_once Reject acps_1:3#sha256:3 $ask"]
+        );
+        assert!(rec.opened.lock().unwrap().is_empty());
+        assert!(rec.posted.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_permission_v2_note_never_answers_with_a_v1_option() {
+        // Its note carries no v1 options, so the v1 buttons (were they pressed) only open.
+        for action in [ACTION_ALLOW_ONCE, ACTION_REJECT] {
+            let rec = Arc::new(Recording::default());
+            press(&rec, action, &permission_v2_note()).await;
+            assert!(rec.sent.lock().unwrap().is_empty(), "{action}");
+            assert_eq!(*rec.opened.lock().unwrap(), ["!r:x"], "{action}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_permission_v2_reject_says_it_was_not_sent() {
+        let rec = Arc::new(Recording {
+            refuse: true,
+            ..Default::default()
+        });
+        press(&rec, ACTION_REJECT_PERMISSION_V2, &permission_v2_note()).await;
+        let posted = rec.posted.lock().unwrap();
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0].id, "!r:x#answer-failed");
     }
 
     #[tokio::test]
@@ -550,6 +649,7 @@ mod tests {
             category: NotificationCategory::Message,
             permission: None,
             gate: None,
+            permission_v2: None,
         }
     }
 
@@ -592,6 +692,17 @@ mod tests {
         press_through_the_poster(&rec, &permission_note(), ACTION_ALLOW_ONCE).await;
         assert_eq!(*rec.sent.lock().unwrap(), ["permission !r:x allow_once"]);
         assert!(rec.opened.lock().unwrap().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_permission_v2_reject_pressed_on_the_poster_sends_it_bound() {
+        let rec = Arc::new(Recording::default());
+        press_through_the_poster(&rec, &permission_v2_note(), ACTION_REJECT_PERMISSION_V2).await;
+        assert_eq!(
+            *rec.sent.lock().unwrap(),
+            ["permission.v2 !r:x acps_1:3 reject_once Reject acps_1:3#sha256:3 $ask"]
+        );
     }
 
     /// The tray's first-hide notice, posted through `XdgPoster` to a fake server and clicked

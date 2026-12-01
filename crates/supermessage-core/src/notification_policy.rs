@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::dto::{Membership, RoomRow, TimelineRow};
 use crate::notification::{
     self, GateAnswers, NotificationCategory, NotificationDto, PermissionAnswers,
+    PermissionAnswersV2,
 };
 use crate::room_info::NotificationMode;
 use crate::widget::WidgetAnswer;
@@ -52,8 +53,20 @@ pub const KEY_GATE_V2: &str = "sm.gateV2";
 /// A subject-bound gate.v2's binding, copied into the decision.v2.
 pub const KEY_GATE_SUBJECT_ID: &str = "sm.gateSubjectId";
 pub const KEY_GATE_SUBJECT_DIGEST: &str = "sm.gateSubjectDigest";
+/// A harness permission.v2's bound reject (`notification::PermissionAnswersV2`):
+/// the request, its one reject-once option and that option's label, and the
+/// subject binding. All five, or the Reject action opens the room.
+pub const KEY_PERMISSION_V2_REQUEST_ID: &str = "sm.permissionV2.requestId";
+pub const KEY_PERMISSION_V2_REJECT_OPTION_ID: &str = "sm.permissionV2.rejectOptionId";
+pub const KEY_PERMISSION_V2_REJECT_LABEL: &str = "sm.permissionV2.rejectLabel";
+pub const KEY_PERMISSION_V2_SUBJECT_ID: &str = "sm.permissionV2.subjectId";
+pub const KEY_PERMISSION_V2_SUBJECT_DIGEST: &str = "sm.permissionV2.subjectDigest";
 pub const ACTION_ALLOW_ONCE: &str = "sm.permission.allowOnce";
 pub const ACTION_REJECT: &str = "sm.permission.reject";
+/// A PERMISSION_REJECT notification's Reject: a bound permission.answer.v2.
+/// Its own id, so the v1 Reject — a typed, unbound name — can never be read
+/// as it, nor it as that.
+pub const ACTION_REJECT_PERMISSION_V2: &str = "sm.permissionV2.reject";
 pub const ACTION_APPROVE_GATE: &str = "sm.gate.approve";
 /// A text-input action: what the reader types is the gate's comment.
 pub const ACTION_REQUEST_CHANGES: &str = "sm.gate.requestChanges";
@@ -112,6 +125,10 @@ pub struct PlannedNotification {
     pub permission: Option<PermissionAnswers>,
     /// Set exactly when `category` is `Gate`.
     pub gate: Option<GateAnswers>,
+    /// Set exactly when `category` is `PermissionReject`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[uniffi(default = None)]
+    pub permission_v2: Option<PermissionAnswersV2>,
 }
 
 impl PlannedNotification {
@@ -184,6 +201,15 @@ pub enum NotificationAnswer {
         option_id: String,
         comment: Option<String>,
     },
+    /// A harness permission.v2's Reject: a `dev.agentpod.permission.answer.v2`
+    /// referencing `permission_event_id` (the prose message that asked), sent
+    /// with `send_permission_reject_v2_to` — what the card sends for that
+    /// option. Never an allow.
+    PermissionRejectV2 {
+        room_id: String,
+        permission_event_id: String,
+        answers: PermissionAnswersV2,
+    },
 }
 
 impl NotificationAnswer {
@@ -191,7 +217,8 @@ impl NotificationAnswer {
         match self {
             Self::Permission { room_id, .. }
             | Self::Gate { room_id, .. }
-            | Self::GateV2 { room_id, .. } => room_id,
+            | Self::GateV2 { room_id, .. }
+            | Self::PermissionRejectV2 { room_id, .. } => room_id,
         }
     }
 }
@@ -228,6 +255,7 @@ pub fn planned_from_decided(note: &NotificationDto) -> PlannedNotification {
         category: note.category,
         permission: note.permission.clone(),
         gate: note.gate.clone(),
+        permission_v2: note.permission_v2.clone(),
     }
 }
 
@@ -282,6 +310,7 @@ pub fn for_roster(
             category,
             permission: None,
             gate: None,
+            permission_v2: None,
         };
         match &row.preview {
             Some(preview) if preview.pending => out.push(planned(
@@ -422,7 +451,8 @@ fn action(
 /// details sit behind the card's disclosure). The notification carries the
 /// gate's question, and an action the gate does not offer opens it instead
 /// ([`response`]). A decision that must be read in the app first offers only
-/// "Open".
+/// "Open". A harness permission.v2 offers Reject and Open, never Allow: a
+/// notification cannot show the preview an allow needs.
 pub fn actions(category: NotificationCategory) -> Vec<NotificationActionSpec> {
     let allow = action(ACTION_ALLOW_ONCE, "Allow once", false, false, None);
     let reject = action(ACTION_REJECT, "Reject", true, false, None);
@@ -438,10 +468,12 @@ pub fn actions(category: NotificationCategory) -> Vec<NotificationActionSpec> {
         }),
     );
     let reject_gate = action(ACTION_REJECT_GATE, "Reject", true, false, None);
+    let reject_permission_v2 = action(ACTION_REJECT_PERMISSION_V2, "Reject", true, false, None);
     let open = action(ACTION_OPEN, "Open", false, true, None);
     match category {
         NotificationCategory::Message => Vec::new(),
         NotificationCategory::Permission => vec![allow, reject],
+        NotificationCategory::PermissionReject => vec![reject_permission_v2, open],
         NotificationCategory::Gate => vec![approve, request_changes, reject_gate, open],
         NotificationCategory::GateReview => vec![request_changes, reject_gate, open],
         NotificationCategory::Decision => vec![open],
@@ -486,6 +518,17 @@ pub fn user_info(note: &PlannedNotification) -> HashMap<String, String> {
             }
         }
     }
+    if let Some(v2) = &note.permission_v2 {
+        for (key, value) in [
+            (KEY_PERMISSION_V2_REQUEST_ID, &v2.request_id),
+            (KEY_PERMISSION_V2_REJECT_OPTION_ID, &v2.reject_option_id),
+            (KEY_PERMISSION_V2_REJECT_LABEL, &v2.reject_label),
+            (KEY_PERMISSION_V2_SUBJECT_ID, &v2.subject.id),
+            (KEY_PERMISSION_V2_SUBJECT_DIGEST, &v2.subject.digest),
+        ] {
+            info.insert(key.to_string(), value.clone());
+        }
+    }
     info
 }
 
@@ -527,6 +570,9 @@ pub fn response(
     match action_id {
         ACTION_ALLOW_ONCE => permission(KEY_ALLOW_OPTION_ID),
         ACTION_REJECT => permission(KEY_REJECT_OPTION_ID),
+        ACTION_REJECT_PERMISSION_V2 => {
+            permission_v2_reject_response(room, user_info).unwrap_or_else(open)
+        }
         ACTION_APPROVE_GATE => gate(OPTION_APPROVE, None),
         ACTION_REJECT_GATE => gate(OPTION_REJECT, None),
         ACTION_REQUEST_CHANGES => {
@@ -543,6 +589,32 @@ pub fn response(
         id if DISMISS_ACTIONS.contains(&id) => NotificationResponse::Ignore,
         _ => open(),
     }
+}
+
+/// A harness permission.v2's Reject: an answer only when the notification
+/// carried its event and the whole bound reject. Anything missing opens the
+/// room rather than sending an unbound or partial answer; the core checks the
+/// rest when it builds the answer (`permission_v2::reject_request`).
+fn permission_v2_reject_response(
+    room: &str,
+    user_info: &HashMap<String, String>,
+) -> Option<NotificationResponse> {
+    let carried = |key: &str| user_info.get(key).filter(|v| !v.is_empty()).cloned();
+    Some(NotificationResponse::Answer {
+        answer: NotificationAnswer::PermissionRejectV2 {
+            room_id: room.to_string(),
+            permission_event_id: carried(KEY_EVENT_ID)?,
+            answers: PermissionAnswersV2 {
+                request_id: carried(KEY_PERMISSION_V2_REQUEST_ID)?,
+                reject_option_id: carried(KEY_PERMISSION_V2_REJECT_OPTION_ID)?,
+                reject_label: carried(KEY_PERMISSION_V2_REJECT_LABEL)?,
+                subject: crate::gate_v2::GateSubjectBinding {
+                    id: carried(KEY_PERMISSION_V2_SUBJECT_ID)?,
+                    digest: carried(KEY_PERMISSION_V2_SUBJECT_DIGEST)?,
+                },
+            },
+        },
+    })
 }
 
 /// The gate path (`NotificationRouter.swift:147-160`): an answer only when the
@@ -684,6 +756,7 @@ pub fn answer_failed(room_id: &str) -> PlannedNotification {
         category: NotificationCategory::Decision,
         permission: None,
         gate: None,
+        permission_v2: None,
     }
 }
 
@@ -845,6 +918,7 @@ mod tests {
                 option_ids: vec!["approve".into(), "request_changes".into(), "reject".into()],
                 v2: None,
             }),
+            permission_v2: None,
         }
     }
 
@@ -862,6 +936,7 @@ mod tests {
                 reject_option_id: "Reject".into(),
             }),
             gate: None,
+            permission_v2: None,
         }
     }
 
@@ -876,6 +951,7 @@ mod tests {
             category: NotificationCategory::Message,
             permission: None,
             gate: None,
+            permission_v2: None,
         }
     }
 
@@ -1626,6 +1702,138 @@ mod tests {
         assert_eq!(response(ACTION_REJECT_GATE, &info, None), open("!a"));
     }
 
+    // --- a harness permission.v2 from a notification
+
+    fn permission_v2_note() -> PlannedNotification {
+        PlannedNotification {
+            category: NotificationCategory::PermissionReject,
+            permission: None,
+            permission_v2: Some(PermissionAnswersV2 {
+                request_id: "acps_1:3".into(),
+                reject_option_id: "reject once".into(),
+                reject_label: "Reject".into(),
+                subject: crate::gate_v2::GateSubjectBinding {
+                    id: "acps_1:3".into(),
+                    digest: "sha256:3".into(),
+                },
+            }),
+            ..permission_note()
+        }
+    }
+
+    #[test]
+    fn a_permission_v2_offers_reject_and_open_and_never_allow() {
+        let actions = actions(NotificationCategory::PermissionReject);
+        let ids: Vec<&str> = actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, [ACTION_REJECT_PERMISSION_V2, ACTION_OPEN]);
+        let reject = &actions[0];
+        assert_eq!(reject.title, "Reject");
+        // As every other Reject: destructive, unlocked first, in the background.
+        assert!(reject.destructive && reject.requires_unlock && !reject.opens_app);
+        assert_ne!(ACTION_REJECT_PERMISSION_V2, ACTION_REJECT);
+    }
+
+    /// Mutation seen failing: dropping the subject digest from `user_info`
+    /// failed it.
+    #[test]
+    fn a_permission_v2_reject_sends_the_bound_answer_it_carried() {
+        let info = info(&permission_v2_note());
+        assert_eq!(info[KEY_PERMISSION_V2_REQUEST_ID], "acps_1:3");
+        assert_eq!(info[KEY_PERMISSION_V2_REJECT_OPTION_ID], "reject once");
+        assert!(!info.contains_key(KEY_ALLOW_OPTION_ID));
+        let response = response(ACTION_REJECT_PERMISSION_V2, &info, None);
+        let NotificationResponse::Answer {
+            answer:
+                NotificationAnswer::PermissionRejectV2 {
+                    room_id,
+                    permission_event_id,
+                    answers,
+                },
+        } = response
+        else {
+            panic!("expected a bound reject, got {response:?}");
+        };
+        assert_eq!(
+            (room_id.as_str(), permission_event_id.as_str()),
+            ("!a", "$p")
+        );
+        assert_eq!(Some(answers.clone()), permission_v2_note().permission_v2);
+        // What the core would send for it, checked as it sends it.
+        let content = crate::permission_v2::reject_request(&answers, "$p:x").unwrap();
+        assert_eq!(
+            content["suite_event_type"],
+            "dev.agentpod.permission.answer.v2"
+        );
+        assert_eq!(content["option_id"], "reject once");
+        assert_eq!(content["body"], "Reject");
+        assert_eq!(
+            content["subject"],
+            serde_json::json!({ "id": "acps_1:3", "digest": "sha256:3" })
+        );
+        assert_eq!(content["m.relates_to"]["event_id"], "$p:x");
+    }
+
+    #[test]
+    fn a_permission_v2_reject_missing_anything_opens() {
+        let whole = info(&permission_v2_note());
+        for key in [
+            KEY_EVENT_ID,
+            KEY_PERMISSION_V2_REQUEST_ID,
+            KEY_PERMISSION_V2_REJECT_OPTION_ID,
+            KEY_PERMISSION_V2_REJECT_LABEL,
+            KEY_PERMISSION_V2_SUBJECT_ID,
+            KEY_PERMISSION_V2_SUBJECT_DIGEST,
+        ] {
+            let mut missing = whole.clone();
+            missing.remove(key);
+            assert_eq!(
+                response(ACTION_REJECT_PERMISSION_V2, &missing, None),
+                open("!a"),
+                "{key}"
+            );
+            let mut empty = whole.clone();
+            empty.insert(key.to_string(), String::new());
+            assert_eq!(
+                response(ACTION_REJECT_PERMISSION_V2, &empty, None),
+                open("!a"),
+                "{key} empty"
+            );
+        }
+    }
+
+    #[test]
+    fn the_v1_and_v2_rejects_never_answer_for_each_other() {
+        // A permission.v2 note carries no v1 options: the v1 Reject opens.
+        let v2 = info(&permission_v2_note());
+        assert_eq!(response(ACTION_REJECT, &v2, None), open("!a"));
+        assert_eq!(response(ACTION_ALLOW_ONCE, &v2, None), open("!a"));
+        // And a v1 note carries no binding: the v2 Reject opens.
+        let v1 = info(&permission_note());
+        assert_eq!(response(ACTION_REJECT_PERMISSION_V2, &v1, None), open("!a"));
+    }
+
+    #[test]
+    fn a_decided_permission_v2_is_planned_with_its_reject() {
+        let dto = NotificationDto {
+            category: NotificationCategory::PermissionReject,
+            permission_v2: permission_v2_note().permission_v2,
+            ..NotificationDto::generic("!a", "$p", "Room")
+        };
+        let planned = planned_from_decided(&dto);
+        assert_eq!(planned.category, NotificationCategory::PermissionReject);
+        assert_eq!(planned.permission_v2, permission_v2_note().permission_v2);
+        assert!(planned.is_decision());
+        // The desktop round-trips it through the webview in camel case.
+        let value = serde_json::to_value(&planned).unwrap();
+        assert_eq!(value["category"], "permissionReject");
+        assert_eq!(value["permissionV2"]["rejectOptionId"], "reject once");
+        let back: PlannedNotification = serde_json::from_value(value).unwrap();
+        assert_eq!(back, planned);
+        // A plan without one reads as before, with no new key.
+        let value = serde_json::to_value(message_note()).unwrap();
+        assert!(value.get("permissionV2").is_none());
+    }
+
     /// Mutation seen failing: changing `ANSWER_FAILED_TITLE` failed it
     #[test]
     fn an_answer_that_did_not_land_says_so_and_only_opens() {
@@ -1641,6 +1849,7 @@ mod tests {
                 category: NotificationCategory::Decision,
                 permission: None,
                 gate: None,
+                permission_v2: None,
             }
         );
     }

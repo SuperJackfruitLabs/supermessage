@@ -47,6 +47,9 @@ public enum NotificationAnswerer {
                 try await client.sendGateDecisionV2To(
                     roomId: roomId, gate: gate, optionId: optionId, comment: comment,
                     inReplyTo: gateEventId)
+            case let .permissionRejectV2(roomId, permissionEventId, answers):
+                try await client.sendPermissionRejectV2To(
+                    roomId: roomId, answers: answers, inReplyTo: permissionEventId)
             }
             return true
         } catch {

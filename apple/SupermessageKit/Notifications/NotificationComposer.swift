@@ -9,6 +9,7 @@ extension NotificationContext: @retroactive @unchecked Sendable {}
 extension NotificationTextInput: @retroactive @unchecked Sendable {}
 extension PlannedNotification: @retroactive @unchecked Sendable {}
 extension GateAnswersV2: @retroactive @unchecked Sendable {}
+extension PermissionAnswersV2: @retroactive @unchecked Sendable {}
 
 /// One local notification this app has decided to post.
 ///
@@ -43,6 +44,12 @@ public struct LocalNotification: Equatable, Sendable {
         /// nothing a notification can send — or an answer that did not land.
         /// Only "Open".
         case decision = "DECISION"
+        /// A harness permission.v2: Reject and Open, never Allow — a
+        /// notification cannot show the preview an allow needs. Reject sends
+        /// the request's one reject-once option as a bound
+        /// `dev.agentpod.permission.answer.v2` (`permissionV2`), and requires
+        /// the device to be unlocked like every other answer.
+        case permissionReject = "PERMISSION_REJECT"
     }
 
     /// What a GATE notification's actions need to answer the gate with no
@@ -86,11 +93,15 @@ public struct LocalNotification: Equatable, Sendable {
     /// Set exactly when `category == .gate`, and then `eventId` is the gate
     /// event's id — the decision references it.
     public let gate: Gate?
+    /// Set exactly when `category == .permissionReject`: what its Reject
+    /// sends. `eventId` is then the permission's prose message, which the
+    /// answer references.
+    public let permissionV2: PermissionAnswersV2?
 
     public init(
         id: String, roomId: String, eventId: String?, title: String, subtitle: String?,
         body: String, category: Category, allowOptionId: String? = nil,
-        rejectOptionId: String? = nil, gate: Gate? = nil
+        rejectOptionId: String? = nil, gate: Gate? = nil, permissionV2: PermissionAnswersV2? = nil
     ) {
         self.id = id
         self.roomId = roomId
@@ -102,6 +113,7 @@ public struct LocalNotification: Equatable, Sendable {
         self.allowOptionId = allowOptionId
         self.rejectOptionId = rejectOptionId
         self.gate = gate
+        self.permissionV2 = permissionV2
     }
 
     /// Whether this asks the reader for a decision rather than telling them
@@ -122,7 +134,7 @@ public struct LocalNotification: Equatable, Sendable {
             subtitle: note.subtitle, body: note.body, category: Category(note.category),
             allowOptionId: note.permission?.allowOptionId,
             rejectOptionId: note.permission?.rejectOptionId,
-            gate: note.gate.map { Gate($0) })
+            gate: note.gate.map { Gate($0) }, permissionV2: note.permissionV2)
     }
 
     /// The core's value for this notification, which its policy functions
@@ -137,7 +149,8 @@ public struct LocalNotification: Equatable, Sendable {
             },
             gate: gate.map {
                 GateAnswers(gateId: $0.gateId, prompt: $0.prompt, optionIds: $0.optionIds, v2: $0.v2)
-            })
+            },
+            permissionV2: permissionV2)
     }
 }
 
@@ -149,6 +162,7 @@ extension LocalNotification.Category {
         case .gate: self = .gate
         case .gateReview: self = .gateReview
         case .decision: self = .decision
+        case .permissionReject: self = .permissionReject
         }
     }
 
@@ -159,6 +173,7 @@ extension LocalNotification.Category {
         case .gate: .gate
         case .gateReview: .gateReview
         case .decision: .decision
+        case .permissionReject: .permissionReject
         }
     }
 }

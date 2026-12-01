@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.supermessage_core.GateV2Decision
 import uniffi.supermessage_core.NotificationAnswer
+import uniffi.supermessage_core.PermissionAnswersV2
 
 /**
  * The three core calls an answer from a notification needs
@@ -39,6 +40,18 @@ interface NotificationAnswering {
         comment: String?,
         inReplyTo: String,
     ): Unit = throw UnsupportedOperationException("gate.v2 answers are not supported here")
+
+    /**
+     * A harness permission.v2's bound reject — a notification's
+     * `NotificationAnswer.PermissionRejectV2`, referencing [inReplyTo], the
+     * prose message that asked. Never an allow. A double that predates it
+     * refuses, so the answer reads as not sent.
+     */
+    suspend fun sendPermissionRejectV2To(
+        roomId: String,
+        answers: PermissionAnswersV2,
+        inReplyTo: String,
+    ): Unit = throw UnsupportedOperationException("permission.v2 rejects are not supported here")
 }
 
 /**
@@ -93,6 +106,11 @@ object NotificationAnswerer {
                         optionId = answer.optionId,
                         comment = answer.comment,
                         inReplyTo = answer.gateEventId,
+                    )
+                    is NotificationAnswer.PermissionRejectV2 -> client.sendPermissionRejectV2To(
+                        roomId = answer.roomId,
+                        answers = answer.answers,
+                        inReplyTo = answer.permissionEventId,
                     )
                 }
                 true

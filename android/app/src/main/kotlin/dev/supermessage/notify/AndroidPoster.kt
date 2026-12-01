@@ -25,6 +25,7 @@ import uniffi.supermessage_core.GateSubjectBinding
 import uniffi.supermessage_core.NotificationActionSpec
 import uniffi.supermessage_core.NotificationCategory
 import uniffi.supermessage_core.PermissionAnswers
+import uniffi.supermessage_core.PermissionAnswersV2
 import uniffi.supermessage_core.PlannedNotification
 import uniffi.supermessage_ffi.notificationActions
 import uniffi.supermessage_ffi.notificationUserInfo
@@ -234,6 +235,26 @@ internal class AndroidPoster(
                         gateV2FromExtras(info),
                     )
                 },
+                permissionV2 = permissionV2FromExtras(info),
+            )
+        }
+
+        /**
+         * A harness permission.v2's bound reject, read back from the core's
+         * user info (`notification_policy::KEY_PERMISSION_V2_*`), so a note
+         * posted again still rejects bound. Null unless all five are there.
+         */
+        internal fun permissionV2FromExtras(info: Bundle): PermissionAnswersV2? {
+            val requestId = info.getString("sm.permissionV2.requestId") ?: return null
+            val optionId = info.getString("sm.permissionV2.rejectOptionId") ?: return null
+            val label = info.getString("sm.permissionV2.rejectLabel") ?: return null
+            val subjectId = info.getString("sm.permissionV2.subjectId") ?: return null
+            val subjectDigest = info.getString("sm.permissionV2.subjectDigest") ?: return null
+            return PermissionAnswersV2(
+                requestId = requestId,
+                rejectOptionId = optionId,
+                rejectLabel = label,
+                subject = GateSubjectBinding(subjectId, subjectDigest),
             )
         }
 

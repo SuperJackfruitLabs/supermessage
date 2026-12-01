@@ -170,6 +170,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         is NotificationAnswer.Permission -> userInfo[KEY_EVENT_ID]?.let { Decision(answer.roomId, it, answer.optionId) }
         is NotificationAnswer.Gate -> Decision(answer.roomId, answer.gateEventId, answer.optionId)
         is NotificationAnswer.GateV2 -> Decision(answer.roomId, answer.gateEventId, answer.optionId)
+        // The widgets name an answer by the decision's own options, and a permission.v2's
+        // widget decision has none (it only opens), so its line would read the raw id
+        // ("Sent: reject_once"). The label is what the reader pressed: "Sent: Reject".
+        is NotificationAnswer.PermissionRejectV2 ->
+            Decision(answer.roomId, answer.permissionEventId, answer.answers.rejectLabel)
     }
 
     private data class Decision(val roomId: String, val eventId: String, val optionId: String)
@@ -178,6 +183,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         is uniffi.supermessage_core.NotificationAnswer.Permission -> a.roomId
         is uniffi.supermessage_core.NotificationAnswer.Gate -> a.roomId
         is uniffi.supermessage_core.NotificationAnswer.GateV2 -> a.roomId
+        is uniffi.supermessage_core.NotificationAnswer.PermissionRejectV2 -> a.roomId
     }
 
     companion object {
@@ -239,6 +245,12 @@ internal class LazyCoreAnswering(private val core: () -> CoreInterface) : Notifi
         comment: String?,
         inReplyTo: String,
     ) = client().sendGateDecisionV2To(roomId, gate, optionId, comment, inReplyTo)
+
+    override suspend fun sendPermissionRejectV2To(
+        roomId: String,
+        answers: uniffi.supermessage_core.PermissionAnswersV2,
+        inReplyTo: String,
+    ) = client().sendPermissionRejectV2To(roomId, answers, inReplyTo)
 }
 
 /**

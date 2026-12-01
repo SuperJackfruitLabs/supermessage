@@ -29,8 +29,10 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.supermessage_core.AccountDto
 import uniffi.supermessage_core.GateAnswers
+import uniffi.supermessage_core.GateSubjectBinding
 import uniffi.supermessage_core.NotificationCategory
 import uniffi.supermessage_core.PermissionAnswers
+import uniffi.supermessage_core.PermissionAnswersV2
 import uniffi.supermessage_core.PlannedNotification
 
 @RunWith(RobolectricTestRunner::class)
@@ -56,6 +58,12 @@ class NotificationActionReceiverTest {
             roomId: String, gateId: String, optionId: String, comment: String?, inReplyTo: String, prompt: String,
         ) {
             calls += "gate $roomId $gateId $optionId $comment $inReplyTo $prompt"
+            if (refuses) throw IllegalStateException("refused")
+        }
+
+        override fun sendPermissionRejectV2To(roomId: String, answers: PermissionAnswersV2, inReplyTo: String) {
+            calls += "permission.v2 $roomId ${answers.requestId} ${answers.rejectOptionId} " +
+                "${answers.rejectLabel} ${answers.subject.id}#${answers.subject.digest} $inReplyTo"
             if (refuses) throw IllegalStateException("refused")
         }
     }
@@ -94,6 +102,11 @@ class NotificationActionReceiverTest {
             category = category,
             permission = if (category == NotificationCategory.PERMISSION) PermissionAnswers("allow_once", "reject_once") else null,
             gate = if (category == NotificationCategory.GATE) GateAnswers("g1", "Ship it?", options) else null,
+            permissionV2 = if (category == NotificationCategory.PERMISSION_REJECT) {
+                PermissionAnswersV2("acps_1:3", "reject_once", "Reject", GateSubjectBinding("acps_1:3", "sha256:3"))
+            } else {
+                null
+            },
         )
 
     /** The intent the poster's own PendingIntent for [title] carries. */
@@ -132,6 +145,17 @@ class NotificationActionReceiverTest {
         install()
         press(note(NotificationCategory.PERMISSION), "Allow once")
         assertEquals(listOf("permission !r:x allow_once"), core.sent())
+    }
+
+    @Test
+    fun aPermissionV2RejectSendsTheBoundAnswerReferencingTheRequest() {
+        install()
+        press(note(NotificationCategory.PERMISSION_REJECT), "Reject")
+        assertEquals(
+            listOf("permission.v2 !r:x acps_1:3 reject_once Reject acps_1:3#sha256:3 \$e1"),
+            core.sent(),
+        )
+        assertNull("withdrawn once answered", shadowOf(manager).getNotification("\$e1", 1))
     }
 
     @Test
@@ -396,6 +420,24 @@ class NotificationActionReceiverTest {
         widgetsOwe()
         press(note(NotificationCategory.GATE).copy(id = "\$e2", eventId = "\$e2"), "Approve")
         assertEquals("Sent: Approve · waiting for the board", widgetAnswer("\$e2").decision.answered?.line)
+    }
+
+    /**
+     * A permission.v2's widget decision has no options of its own to name the answer by, so the
+     * line must be the option's label, not its id ("Sent: reject_once").
+     */
+    @Test
+    fun aPermissionV2RejectThatLandsSaysItsLabelOnTheWidget() {
+        install()
+        val v2 = note(NotificationCategory.PERMISSION_REJECT).permissionV2
+        runBlocking {
+            widgets.apply(
+                dev.supermessage.kit.widgets.WidgetFixtures.permission(event = "\$e1", room = "!r:x")
+                    .copy(category = NotificationCategory.PERMISSION_REJECT, permission = null, permissionV2 = v2),
+            )
+        }
+        press(note(NotificationCategory.PERMISSION_REJECT), "Reject")
+        assertEquals("Sent: Reject", widgetAnswer("\$e1").decision.answered?.line)
     }
 
     @Test

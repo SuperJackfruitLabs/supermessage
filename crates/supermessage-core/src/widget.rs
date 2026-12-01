@@ -825,7 +825,11 @@ fn decision_from(
     };
     match note.category {
         NotificationCategory::Message => None,
-        NotificationCategory::Decision => Some(base),
+        // A harness permission.v2's widget only opens, as before its
+        // notification could reject: a widget's answer is a v1 one
+        // (`notification_policy::answer_for_widget`), and a permission.v2 is
+        // answered bound or not at all.
+        NotificationCategory::Decision | NotificationCategory::PermissionReject => Some(base),
         NotificationCategory::Permission => {
             let answers = note.permission.as_ref()?;
             Some(WidgetDecision {

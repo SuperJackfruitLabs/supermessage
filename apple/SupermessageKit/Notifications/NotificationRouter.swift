@@ -47,6 +47,7 @@ extension NotificationAnswer {
         case let .permission(roomId, _): roomId
         case let .gate(roomId, _, _, _, _, _): roomId
         case let .gateV2(roomId, _, _, _, _): roomId
+        case let .permissionRejectV2(roomId, _, _): roomId
         }
     }
 }
@@ -73,6 +74,9 @@ public enum NotificationKeys {
     public static let rejectGateAction = "sm.gate.reject"
     /// A text-input action: what the reader types is the gate's comment.
     public static let requestChangesAction = "sm.gate.requestChanges"
+    /// A harness permission.v2's Reject (`PERMISSION_REJECT`): a bound
+    /// answer, never the v1 typed name `rejectAction` sends.
+    public static let rejectPermissionV2Action = "sm.permissionV2.reject"
 
     /// The `userInfo` a notification is posted with
     /// (`core::notification_policy::user_info`).

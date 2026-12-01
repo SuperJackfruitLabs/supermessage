@@ -151,6 +151,30 @@ fn a_gate_offers_approve_and_reject_inline_and_request_changes_only_in_the_app()
 }
 
 #[test]
+fn a_permission_v2_push_is_a_decision_the_widget_only_opens() {
+    let note = NotificationDto {
+        category: NotificationCategory::PermissionReject,
+        permission: None,
+        permission_v2: Some(crate::notification::PermissionAnswersV2 {
+            request_id: "acps_1:3".into(),
+            reject_option_id: "reject_once".into(),
+            reject_label: "Reject".into(),
+            subject: crate::gate_v2::GateSubjectBinding {
+                id: "acps_1:3".into(),
+                digest: "sha256:3".into(),
+            },
+        }),
+        ..permission("!r:hs", "$p", NOW - MIN)
+    };
+    let s = snapshot(&pushed(&[note]));
+    assert_eq!(s.decisions.len(), 1);
+    let d = &s.decisions[0];
+    assert_eq!(d.kind, WidgetDecisionKind::Open);
+    assert!(d.options.is_empty(), "{:?}", d.options);
+    assert_eq!(s.frames[0].needs_you, 1);
+}
+
+#[test]
 fn the_same_push_twice_is_one_question_and_no_write() {
     let once = pushed(&[permission("!r:hs", "$p", NOW)]);
     let twice = apply_notification(Some(&once.json), &permission("!r:hs", "$p", NOW), NOW + MIN);

@@ -3408,7 +3408,11 @@ data class NotificationDto (
      * cannot see the push's payload, so the Notification Service Extension
      * sets this from it; every constructor here leaves it `None`.
      */
-    var `turn`: TurnCounts? = null
+    var `turn`: TurnCounts? = null, 
+    /**
+     * Set exactly when `category` is `PermissionReject`.
+     */
+    var `permissionV2`: PermissionAnswersV2? = null
 ) {
     
     companion object
@@ -3434,6 +3438,7 @@ public object FfiConverterTypeNotificationDto: FfiConverterRustBuffer<Notificati
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalTypeNotificationActivity.read(buf),
             FfiConverterOptionalTypeTurnCounts.read(buf),
+            FfiConverterOptionalTypePermissionAnswersV2.read(buf),
         )
     }
 
@@ -3451,7 +3456,8 @@ public object FfiConverterTypeNotificationDto: FfiConverterRustBuffer<Notificati
             FfiConverterOptionalString.allocationSize(value.`fallbackTitle`) +
             FfiConverterOptionalString.allocationSize(value.`fallbackBody`) +
             FfiConverterOptionalTypeNotificationActivity.allocationSize(value.`activity`) +
-            FfiConverterOptionalTypeTurnCounts.allocationSize(value.`turn`)
+            FfiConverterOptionalTypeTurnCounts.allocationSize(value.`turn`) +
+            FfiConverterOptionalTypePermissionAnswersV2.allocationSize(value.`permissionV2`)
     )
 
     override fun write(value: NotificationDto, buf: ByteBuffer) {
@@ -3469,6 +3475,7 @@ public object FfiConverterTypeNotificationDto: FfiConverterRustBuffer<Notificati
             FfiConverterOptionalString.write(value.`fallbackBody`, buf)
             FfiConverterOptionalTypeNotificationActivity.write(value.`activity`, buf)
             FfiConverterOptionalTypeTurnCounts.write(value.`turn`, buf)
+            FfiConverterOptionalTypePermissionAnswersV2.write(value.`permissionV2`, buf)
     }
 }
 
@@ -3591,6 +3598,63 @@ public object FfiConverterTypePermissionAnswers: FfiConverterRustBuffer<Permissi
     override fun write(value: PermissionAnswers, buf: ByteBuffer) {
             FfiConverterString.write(value.`allowOptionId`, buf)
             FfiConverterString.write(value.`rejectOptionId`, buf)
+    }
+}
+
+
+
+/**
+ * What a PERMISSION_REJECT notification's one answer sends: a harness
+ * permission.v2's bound reject, exactly what its card sends for that option
+ * (`crate::permission_v2::reject_request`). There is never an allow here.
+ */
+data class PermissionAnswersV2 (
+    /**
+     * `<session_id>:<request_seq>`, handed back verbatim.
+     */
+    var `requestId`: kotlin.String, 
+    /**
+     * The request's one option meaning `reject` for this once.
+     */
+    var `rejectOptionId`: kotlin.String, 
+    /**
+     * That option's label: the answer's `body`.
+     */
+    var `rejectLabel`: kotlin.String, 
+    /**
+     * Copied from the request into the answer, never computed.
+     */
+    var `subject`: GateSubjectBinding
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePermissionAnswersV2: FfiConverterRustBuffer<PermissionAnswersV2> {
+    override fun read(buf: ByteBuffer): PermissionAnswersV2 {
+        return PermissionAnswersV2(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeGateSubjectBinding.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PermissionAnswersV2) = (
+            FfiConverterString.allocationSize(value.`requestId`) +
+            FfiConverterString.allocationSize(value.`rejectOptionId`) +
+            FfiConverterString.allocationSize(value.`rejectLabel`) +
+            FfiConverterTypeGateSubjectBinding.allocationSize(value.`subject`)
+    )
+
+    override fun write(value: PermissionAnswersV2, buf: ByteBuffer) {
+            FfiConverterString.write(value.`requestId`, buf)
+            FfiConverterString.write(value.`rejectOptionId`, buf)
+            FfiConverterString.write(value.`rejectLabel`, buf)
+            FfiConverterTypeGateSubjectBinding.write(value.`subject`, buf)
     }
 }
 
@@ -3767,7 +3831,11 @@ data class PlannedNotification (
     /**
      * Set exactly when `category` is `Gate`.
      */
-    var `gate`: GateAnswers?
+    var `gate`: GateAnswers?, 
+    /**
+     * Set exactly when `category` is `PermissionReject`.
+     */
+    var `permissionV2`: PermissionAnswersV2? = null
 ) {
     
     companion object
@@ -3788,6 +3856,7 @@ public object FfiConverterTypePlannedNotification: FfiConverterRustBuffer<Planne
             FfiConverterTypeNotificationCategory.read(buf),
             FfiConverterOptionalTypePermissionAnswers.read(buf),
             FfiConverterOptionalTypeGateAnswers.read(buf),
+            FfiConverterOptionalTypePermissionAnswersV2.read(buf),
         )
     }
 
@@ -3800,7 +3869,8 @@ public object FfiConverterTypePlannedNotification: FfiConverterRustBuffer<Planne
             FfiConverterString.allocationSize(value.`body`) +
             FfiConverterTypeNotificationCategory.allocationSize(value.`category`) +
             FfiConverterOptionalTypePermissionAnswers.allocationSize(value.`permission`) +
-            FfiConverterOptionalTypeGateAnswers.allocationSize(value.`gate`)
+            FfiConverterOptionalTypeGateAnswers.allocationSize(value.`gate`) +
+            FfiConverterOptionalTypePermissionAnswersV2.allocationSize(value.`permissionV2`)
     )
 
     override fun write(value: PlannedNotification, buf: ByteBuffer) {
@@ -3813,6 +3883,7 @@ public object FfiConverterTypePlannedNotification: FfiConverterRustBuffer<Planne
             FfiConverterTypeNotificationCategory.write(value.`category`, buf)
             FfiConverterOptionalTypePermissionAnswers.write(value.`permission`, buf)
             FfiConverterOptionalTypeGateAnswers.write(value.`gate`, buf)
+            FfiConverterOptionalTypePermissionAnswersV2.write(value.`permissionV2`, buf)
     }
 }
 
@@ -9013,6 +9084,19 @@ sealed class NotificationAnswer {
         companion object
     }
     
+    /**
+     * A harness permission.v2's Reject: a `dev.agentpod.permission.answer.v2`
+     * referencing `permission_event_id` (the prose message that asked), sent
+     * with `send_permission_reject_v2_to` — what the card sends for that
+     * option. Never an allow.
+     */
+    data class PermissionRejectV2(
+        val `roomId`: kotlin.String, 
+        val `permissionEventId`: kotlin.String, 
+        val `answers`: PermissionAnswersV2) : NotificationAnswer() {
+        companion object
+    }
+    
 
     
     companion object
@@ -9042,6 +9126,11 @@ public object FfiConverterTypeNotificationAnswer : FfiConverterRustBuffer<Notifi
                 FfiConverterTypeGateV2Decision.read(buf),
                 FfiConverterString.read(buf),
                 FfiConverterOptionalString.read(buf),
+                )
+            4 -> NotificationAnswer.PermissionRejectV2(
+                FfiConverterString.read(buf),
+                FfiConverterString.read(buf),
+                FfiConverterTypePermissionAnswersV2.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -9079,6 +9168,15 @@ public object FfiConverterTypeNotificationAnswer : FfiConverterRustBuffer<Notifi
                 + FfiConverterOptionalString.allocationSize(value.`comment`)
             )
         }
+        is NotificationAnswer.PermissionRejectV2 -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`roomId`)
+                + FfiConverterString.allocationSize(value.`permissionEventId`)
+                + FfiConverterTypePermissionAnswersV2.allocationSize(value.`answers`)
+            )
+        }
     }
 
     override fun write(value: NotificationAnswer, buf: ByteBuffer) {
@@ -9106,6 +9204,13 @@ public object FfiConverterTypeNotificationAnswer : FfiConverterRustBuffer<Notifi
                 FfiConverterTypeGateV2Decision.write(value.`gate`, buf)
                 FfiConverterString.write(value.`optionId`, buf)
                 FfiConverterOptionalString.write(value.`comment`, buf)
+                Unit
+            }
+            is NotificationAnswer.PermissionRejectV2 -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`roomId`, buf)
+                FfiConverterString.write(value.`permissionEventId`, buf)
+                FfiConverterTypePermissionAnswersV2.write(value.`answers`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -9146,7 +9251,15 @@ enum class NotificationCategory {
     /**
      * A decision that must be read in the app first. Only "Open".
      */
-    DECISION;
+    DECISION,
+    /**
+     * A harness permission.v2 a notification may reject but never allow:
+     * Reject / Open. Reject sends the request's one reject-once option as a
+     * bound `dev.agentpod.permission.answer.v2` ([`PermissionAnswersV2`]).
+     * No Allow, because a notification cannot show the preview an allow
+     * needs.
+     */
+    PERMISSION_REJECT;
     companion object
 }
 
@@ -11785,6 +11898,38 @@ public object FfiConverterOptionalTypePermissionAnswers: FfiConverterRustBuffer<
         } else {
             buf.put(1)
             FfiConverterTypePermissionAnswers.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePermissionAnswersV2: FfiConverterRustBuffer<PermissionAnswersV2?> {
+    override fun read(buf: ByteBuffer): PermissionAnswersV2? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePermissionAnswersV2.read(buf)
+    }
+
+    override fun allocationSize(value: PermissionAnswersV2?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePermissionAnswersV2.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PermissionAnswersV2?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePermissionAnswersV2.write(value, buf)
         }
     }
 }

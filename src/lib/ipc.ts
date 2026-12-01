@@ -2911,12 +2911,24 @@ export async function sendGateDecisionTo(
 }
 
 /** `core::notification::NotificationCategory`. */
-export type NotificationCategory = "message" | "permission" | "gate" | "gateReview" | "decision";
+export type NotificationCategory =
+  | "message" | "permission" | "gate" | "gateReview" | "decision" | "permissionReject";
 
 /** `core::notification::PermissionAnswers`: the two option ids a PERMISSION note answers with. */
 export interface PermissionAnswers {
   allowOptionId: string;
   rejectOptionId: string;
+}
+
+/**
+ * `core::notification::PermissionAnswersV2`: a PERMISSION_REJECT note's bound reject — the
+ * request, its one reject-once option and label, and the subject binding. Never an allow.
+ */
+export interface PermissionAnswersV2 {
+  requestId: string;
+  rejectOptionId: string;
+  rejectLabel: string;
+  subject: { id: string; digest: string };
 }
 
 /** `core::notification::GateAnswers`: what a GATE note needs to answer with no room open. */
@@ -2949,6 +2961,8 @@ export interface PlannedNotification {
   category: NotificationCategory;
   permission: PermissionAnswers | null;
   gate: GateAnswers | null;
+  /** Present exactly when `category` is "permissionReject"; absent otherwise. */
+  permissionV2?: PermissionAnswersV2;
 }
 
 /** Notes for rooms whose row changed between two rosters (the first roster is a baseline). */

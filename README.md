@@ -92,11 +92,13 @@ agents:
   clients that do not recognize those event schemas.
 - **Approvals from chat.** Gate choices use the shared core's structured
   Matrix decision sender, carrying the gate identifier and the gate event
-  reference. AgentPod permission replies remain ordinary chat text. On iOS,
-  both can also be answered from a notification's actions (permission:
-  Allow once / Reject; gate: Approve / Request changes / Reject, per the
-  operator's decision of 2026-09-27) without the room open, through the
-  core's room-addressed senders. Resolving a SuperPipeline gate also requires
+  reference. AgentPod permission replies remain ordinary chat text, except a
+  harness permission.v2's, which is a bound `dev.agentpod.permission.answer.v2`.
+  On iOS, both can also be answered from a notification's actions (permission:
+  Allow once / Reject; a harness permission.v2: Reject only, never Allow, as a
+  notification cannot show what would run; gate: Approve / Request changes /
+  Reject, per the operator's decision of 2026-09-27) without the room open,
+  through the core's room-addressed senders. Resolving a SuperPipeline gate also requires
   the AgentPod Application Service and its human-identity mapping; local tests
   do not prove that live integration.
 - **A reading surface for long-form agent output.** Message bodies are set for

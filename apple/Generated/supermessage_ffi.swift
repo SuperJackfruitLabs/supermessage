@@ -1103,6 +1103,15 @@ public protocol CoreProtocol : AnyObject {
     func sendPermissionAnswerV2(roomId: String, permission: PermissionV2Decision, optionId: String, inReplyTo: String) throws 
     
     /**
+     * Reject a harness permission.v2 from a notification — its
+     * `NotificationAnswer::PermissionRejectV2` — in a room that need not be
+     * open. `answers` is what the notification carried; the core checks it
+     * and sends the same `dev.agentpod.permission.answer.v2` the card sends
+     * for that option, referencing `in_reply_to`. Never an allow.
+     */
+    func sendPermissionRejectV2To(roomId: String, answers: PermissionAnswersV2, inReplyTo: String) throws 
+    
+    /**
      * Answer a question.v2 from its card (`supermessage_core::question_v2`).
      *
      * `question` is the `CustomEventDecision::question_v2` the card was
@@ -2302,6 +2311,22 @@ open func sendPermissionAnswerV2(roomId: String, permission: PermissionV2Decisio
         FfiConverterString.lower(roomId),
         FfiConverterTypePermissionV2Decision_lower(permission),
         FfiConverterString.lower(optionId),
+        FfiConverterString.lower(inReplyTo),$0
+    )
+}
+}
+    
+    /**
+     * Reject a harness permission.v2 from a notification — its
+     * `NotificationAnswer::PermissionRejectV2` — in a room that need not be
+     * open. `answers` is what the notification carried; the core checks it
+     * and sends the same `dev.agentpod.permission.answer.v2` the card sends
+     * for that option, referencing `in_reply_to`. Never an allow.
+     */
+open func sendPermissionRejectV2To(roomId: String, answers: PermissionAnswersV2, inReplyTo: String)throws  {try rustCallWithError(FfiConverterTypeFfiError.lift) {
+    uniffi_supermessage_ffi_fn_method_core_send_permission_reject_v2_to(self.uniffiClonePointer(),
+        FfiConverterString.lower(roomId),
+        FfiConverterTypePermissionAnswersV2_lower(answers),
         FfiConverterString.lower(inReplyTo),$0
     )
 }
@@ -5829,6 +5854,8 @@ fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
 
 
 
+
+
 /**
  * The Matrix id Accounts reports linked, from the page's
  * `supermessage://linked?mxid=…` callback; `None` for any other URL.
@@ -7166,6 +7193,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_send_permission_answer_v2() != 62009) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_supermessage_ffi_checksum_method_core_send_permission_reject_v2_to() != 43578) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_supermessage_ffi_checksum_method_core_send_question_answer_v2() != 6828) {

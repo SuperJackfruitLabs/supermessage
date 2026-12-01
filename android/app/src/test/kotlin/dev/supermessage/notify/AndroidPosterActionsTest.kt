@@ -17,8 +17,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.supermessage_core.GateAnswers
+import uniffi.supermessage_core.GateSubjectBinding
 import uniffi.supermessage_core.NotificationCategory
 import uniffi.supermessage_core.PermissionAnswers
+import uniffi.supermessage_core.PermissionAnswersV2
 import uniffi.supermessage_core.PlannedNotification
 
 @RunWith(RobolectricTestRunner::class)
@@ -38,6 +40,11 @@ class AndroidPosterActionsTest {
         category = category,
         permission = if (category == NotificationCategory.PERMISSION) PermissionAnswers("allow_once", "reject_once") else null,
         gate = if (category == NotificationCategory.GATE) GateAnswers("g1", "Ship it?", listOf("approve", "request_changes", "reject")) else null,
+        permissionV2 = if (category == NotificationCategory.PERMISSION_REJECT) {
+            PermissionAnswersV2("acps_1:3", "reject_once", "Reject", GateSubjectBinding("acps_1:3", "sha256:3"))
+        } else {
+            null
+        },
     )
 
     private fun actionsOf(category: NotificationCategory): Array<Notification.Action> {
@@ -57,6 +64,16 @@ class AndroidPosterActionsTest {
         assertEquals(listOf("Approve", "Request changes", "Reject"), titles(NotificationCategory.GATE))
         val intent = shadowOf(shadowOf(manager).getNotification("\$e1", 1).contentIntent).savedIntent
         assertEquals("supermessage://open?room=%21r%3Ax", intent.data.toString())
+    }
+
+    @Test
+    fun aPermissionV2OffersRejectAloneAndNeverAllow() {
+        val actions = actionsOf(NotificationCategory.PERMISSION_REJECT)
+        assertEquals(listOf("Reject"), actions.map { it.title.toString() })
+        assertTrue(actions.single().isAuthenticationRequired)
+        // Read back unchanged, so a note posted again still rejects bound.
+        val intent = shadowOf(actions.single().actionIntent).savedIntent
+        assertEquals(note(NotificationCategory.PERMISSION_REJECT), AndroidPoster.noteFromExtras(intent))
     }
 
     @Test

@@ -521,7 +521,39 @@ mod tests {
                 }
             }),
             gate: None,
+            permission_v2: (category == NotificationCategory::PermissionReject).then(|| {
+                supermessage_core::notification::PermissionAnswersV2 {
+                    request_id: "acps_1:3".into(),
+                    reject_option_id: "reject_once".into(),
+                    reject_label: "Reject".into(),
+                    subject: supermessage_core::gate_v2::GateSubjectBinding {
+                        id: "acps_1:3".into(),
+                        digest: "sha256:3".into(),
+                    },
+                }
+            }),
         }
+    }
+
+    #[test]
+    fn a_permission_v2_note_offers_reject_alone_and_carries_its_binding() {
+        let rec = Capturing(Mutex::new(Vec::new()));
+        let note = planned(NotificationCategory::PermissionReject);
+        post_planned(&rec, &note, None).unwrap();
+        let posted = rec.0.lock().unwrap();
+        let ids: Vec<&str> = posted[0].actions.iter().map(|a| a.id.as_str()).collect();
+        // Open is the click; no Allow, ever.
+        assert_eq!(ids, ["sm.permissionV2.reject"]);
+        assert_eq!(posted[0].actions[0].title, "Reject");
+        assert_eq!(posted[0].user_info, notification_policy::user_info(&note));
+        assert_eq!(
+            posted[0]
+                .user_info
+                .get("sm.permissionV2.subjectDigest")
+                .map(String::as_str),
+            Some("sha256:3")
+        );
+        assert!(!posted[0].user_info.contains_key("sm.allowOptionId"));
     }
 
     #[test]
