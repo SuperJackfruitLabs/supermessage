@@ -7,6 +7,10 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- An agent's live answer, reasoning and tool rows are now shown only when they come from a member
+  of that room. Until now any Matrix user could send them to your devices and have them drawn in
+  any of your rooms as if the agent were writing. This applies on iOS, Android and
+  desktop.
 - On iOS and Android, a received picture or file opens on a tap. Until now a phone showed a 640px
   thumbnail of a picture and only the name of any other file, so a report, a log or a video an
   agent sent could not be opened at all.
