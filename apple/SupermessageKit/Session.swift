@@ -40,6 +40,8 @@ public final class Session {
     /// Senders' faces, keyed by `mxc:` URI — see `AvatarCache.forMembers`.
     public let faces: AvatarCache
     public let media: MediaCache
+    /// Received files on this device, for QuickLook and the share sheet.
+    public let files: MediaFiles
     /// Plays voice notes and audio messages, one at a time.
     public let voice: VoicePlayer
     public let timeline: TimelineStore
@@ -78,6 +80,7 @@ public final class Session {
         avatars = AvatarCache(client: client)
         faces = AvatarCache.forMembers(client: client)
         media = MediaCache(client: client)
+        files = MediaFiles(client: client)
         voice = VoicePlayer(client: client)
         timeline = TimelineStore(client: client, sink: pump)
         live = LiveStore(turns: client)
@@ -167,7 +170,10 @@ public final class Session {
                 phase = restored ? .signedIn : .signedOut
                 // Nothing restored means no account is signed in; whatever this
                 // device remembered about one must not reach the next.
-                if !restored { safety.clearAll() }
+                if !restored {
+                    safety.clearAll()
+                    files.clear()
+                }
                 if restored {
                     await bindSafety(adoptLegacy: true)
                     beginDraining()
@@ -180,7 +186,10 @@ public final class Session {
                 }
                 streamsDeferred = restored
                 phase = restored ? .signedIn : .signedOut
-                if !restored { safety.clearAll() }
+                if !restored {
+                    safety.clearAll()
+                    files.clear()
+                }
                 if restored { await bindSafety(adoptLegacy: true) }
                 // The reader opened the app while the restore ran: the
                 // foreground's `scenePhaseChanged` found no session to start
@@ -193,6 +202,9 @@ public final class Session {
             // simply be nothing stored. Either way the answer is the login
             // screen, and saying more than that would be guessing.
             phase = .signedOut
+            // No account, so no account's files (a sign-out the app was
+            // killed in the middle of left them).
+            files.clear()
             return false
         }
     }
@@ -1111,6 +1123,7 @@ public final class Session {
         replies.clearAll()
         await staged.discard()
         voice.stop()
+        files.clear()
         spaces.clear()
         avatars.clear()
         faces.clear()

@@ -242,6 +242,7 @@ internal fun RoomPane(
         // One recorder for the pane; it is thrown away with the room, the
         // pane, a sign-out and the app going to the background.
         val appContext = androidx.compose.ui.platform.LocalContext.current
+        var openingFile by remember { mutableStateOf<String?>(null) }
         val voiceScope = rememberCoroutineScope()
         val recording = remember(session) { newVoiceRecording(appContext, voiceScope) }
         DisposableEffect(session) {
@@ -296,6 +297,21 @@ internal fun RoomPane(
                         onReact = { row, key ->
                             scope.launch {
                                 session.toggleReaction(row.item.eventId, key, currentRoomId)
+                            }
+                        },
+                        // A second tap while a large file downloads is ignored, rather than
+                        // fetching it twice and opening two viewers.
+                        onOpenMedia = { row ->
+                            val id = row.item.eventId
+                            if (id != null && openingFile == null) {
+                                openingFile = id
+                                scope.launch {
+                                    try {
+                                        openReceivedFile(appContext, session, id)
+                                    } finally {
+                                        openingFile = null
+                                    }
+                                }
                             }
                         },
                         // The event id is the gate's own, which the decision

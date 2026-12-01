@@ -2802,6 +2802,63 @@ public object FfiConverterTypeLiveActivityToken: FfiConverterRustBuffer<LiveActi
 
 
 /**
+ * A media message's file on this device, for a host that opens, previews or
+ * shares files by path.
+ */
+data class MediaFile (
+    /**
+     * Where the decrypted file is, inside the folder the host chose.
+     */
+    var `path`: kotlin.String, 
+    /**
+     * Its name, as the sender gave it and made safe (see [`safe_filename`]).
+     */
+    var `filename`: kotlin.String, 
+    /**
+     * The type the sender declared. A claim, not a fact: a viewer should
+     * still judge the bytes.
+     */
+    var `mimetype`: kotlin.String?, 
+    /**
+     * Its size on disk, in bytes.
+     */
+    var `size`: kotlin.ULong
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMediaFile: FfiConverterRustBuffer<MediaFile> {
+    override fun read(buf: ByteBuffer): MediaFile {
+        return MediaFile(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: MediaFile) = (
+            FfiConverterString.allocationSize(value.`path`) +
+            FfiConverterString.allocationSize(value.`filename`) +
+            FfiConverterOptionalString.allocationSize(value.`mimetype`) +
+            FfiConverterULong.allocationSize(value.`size`)
+    )
+
+    override fun write(value: MediaFile, buf: ByteBuffer) {
+            FfiConverterString.write(value.`path`, buf)
+            FfiConverterString.write(value.`filename`, buf)
+            FfiConverterOptionalString.write(value.`mimetype`, buf)
+            FfiConverterULong.write(value.`size`, buf)
+    }
+}
+
+
+
+/**
  * Media metadata projected from an `m.image`/`m.file`/`m.audio`/`m.video`
  * message's `MessageType` (see `core::timeline::media_meta`) — deliberately
  * never the media's bytes themselves. `TimelineItemDto` streams to the

@@ -659,11 +659,18 @@ pub fn media_filename(msgtype: &MessageType) -> String {
 
     // A name is not a path. A sender controls this string, and `../` in it
     // would aim the save dialog somewhere the reader did not choose.
-    let base = name.rsplit(['/', '\\']).next().unwrap_or("").trim();
-    if base.is_empty() || base == "." || base == ".." {
-        "download".to_string()
-    } else {
-        base.to_string()
+    crate::media::safe_filename(&name)
+}
+
+/// The mimetype a media message's sender declared. A claim, not a fact: a host
+/// that picks a viewer by it should still let the viewer judge the bytes.
+fn message_media_mimetype(msgtype: &MessageType) -> Option<String> {
+    match msgtype {
+        MessageType::Image(m) => m.info.as_ref().and_then(|i| i.mimetype.clone()),
+        MessageType::File(m) => m.info.as_ref().and_then(|i| i.mimetype.clone()),
+        MessageType::Audio(m) => m.info.as_ref().and_then(|i| i.mimetype.clone()),
+        MessageType::Video(m) => m.info.as_ref().and_then(|i| i.mimetype.clone()),
+        _ => None,
     }
 }
 
@@ -3277,7 +3284,7 @@ impl FocusedTimeline {
     pub async fn media_descriptor(
         &self,
         event_id: &EventId,
-    ) -> CoreResult<Option<(MediaSource, String)>> {
+    ) -> CoreResult<Option<(MediaSource, String, Option<String>)>> {
         let timeline = self.active_timeline()?;
         let Some(item) = timeline.item_by_event_id(event_id).await else {
             return Ok(None);
@@ -3289,7 +3296,11 @@ impl FocusedTimeline {
         let Some(source) = message_media_source(msgtype) else {
             return Ok(None);
         };
-        Ok(Some((source, media_filename(msgtype))))
+        Ok(Some((
+            source,
+            media_filename(msgtype),
+            message_media_mimetype(msgtype),
+        )))
     }
 
     /// An `m.audio`'s source and the mimetype its sender declared — `None`
@@ -7909,5 +7920,85 @@ mod grouping_on_the_wire {
             !values[1].hidden && values[1].continues_run,
             "the run goes on past it"
         );
+    }
+}
+
+#[cfg(test)]
+mod media_descriptor_tests {
+    use matrix_sdk::ruma::events::room::message::{
+        FileInfo, FileMessageEventContent, MessageType, RoomMessageEventContent,
+    };
+    use matrix_sdk::ruma::{event_id, mxc_uri, room_id};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_test::{event_factory::EventFactory, JoinedRoomBuilder};
+
+    use super::*;
+
+    struct Quiet;
+    impl crate::event::EventSink for Quiet {
+        fn emit(&self, _: crate::event::CoreEvent) {}
+    }
+
+    /// The type the sender declared travels with the file, so a host can
+    /// pick a viewer for it; the name is made safe on the way.
+    #[tokio::test]
+    async fn a_file_message_is_described_with_its_declared_type() {
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        client.event_cache().subscribe().unwrap();
+        server
+            .mock_room_messages()
+            .ok(Default::default())
+            .mount()
+            .await;
+        let room = room_id!("!r:example.org");
+        let f = EventFactory::new()
+            .room(room)
+            .sender(matrix_sdk::ruma::user_id!("@agent_quill:example.org"));
+        let mut info = FileInfo::new();
+        info.mimetype = Some("application/pdf".into());
+        let mut file = FileMessageEventContent::plain(
+            "report".into(),
+            mxc_uri!("mxc://example.org/report").to_owned(),
+        );
+        file.filename = Some("../../report.pdf".into());
+        file.info = Some(Box::new(info));
+        let event = f
+            .event(RoomMessageEventContent::new(MessageType::File(file)))
+            .event_id(event_id!("$file:example.org"));
+        let text = f.text_msg("hi").event_id(event_id!("$text:example.org"));
+        server
+            .mock_sync()
+            .ok_and_run(&client, |builder| {
+                builder.add_joined_room(
+                    JoinedRoomBuilder::new(room)
+                        .add_timeline_event(event)
+                        .add_timeline_event(text),
+                );
+            })
+            .await;
+
+        let focused = FocusedTimeline::default();
+        focused
+            .subscribe(&client, room.as_str(), std::sync::Arc::new(Quiet))
+            .await
+            .unwrap();
+
+        let (_, filename, mimetype) = focused
+            .media_descriptor(event_id!("$file:example.org"))
+            .await
+            .unwrap()
+            .expect("a file message has media");
+        assert_eq!(filename, "report.pdf");
+        assert_eq!(mimetype.as_deref(), Some("application/pdf"));
+        assert!(
+            focused
+                .media_descriptor(event_id!("$text:example.org"))
+                .await
+                .unwrap()
+                .is_none(),
+            "a text message has none"
+        );
+        focused.clear_and_join().await;
     }
 }
