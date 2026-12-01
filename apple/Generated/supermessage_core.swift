@@ -5017,6 +5017,10 @@ public struct NotificationDto {
      * sets this from it; every constructor here leaves it `None`.
      */
     public var turn: TurnCounts?
+    /**
+     * Set exactly when `category` is `PermissionReject`.
+     */
+    public var permissionV2: PermissionAnswersV2?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5068,7 +5072,10 @@ public struct NotificationDto {
          * counts is quiet and never pushed. Only counts, never text. The core
          * cannot see the push's payload, so the Notification Service Extension
          * sets this from it; every constructor here leaves it `None`.
-         */turn: TurnCounts? = nil) {
+         */turn: TurnCounts? = nil, 
+        /**
+         * Set exactly when `category` is `PermissionReject`.
+         */permissionV2: PermissionAnswersV2? = nil) {
         self.roomId = roomId
         self.eventId = eventId
         self.title = title
@@ -5083,6 +5090,7 @@ public struct NotificationDto {
         self.fallbackBody = fallbackBody
         self.activity = activity
         self.turn = turn
+        self.permissionV2 = permissionV2
     }
 }
 
@@ -5132,6 +5140,9 @@ extension NotificationDto: Equatable, Hashable {
         if lhs.turn != rhs.turn {
             return false
         }
+        if lhs.permissionV2 != rhs.permissionV2 {
+            return false
+        }
         return true
     }
 
@@ -5150,6 +5161,7 @@ extension NotificationDto: Equatable, Hashable {
         hasher.combine(fallbackBody)
         hasher.combine(activity)
         hasher.combine(turn)
+        hasher.combine(permissionV2)
     }
 }
 
@@ -5174,7 +5186,8 @@ public struct FfiConverterTypeNotificationDto: FfiConverterRustBuffer {
                 fallbackTitle: FfiConverterOptionString.read(from: &buf), 
                 fallbackBody: FfiConverterOptionString.read(from: &buf), 
                 activity: FfiConverterOptionTypeNotificationActivity.read(from: &buf), 
-                turn: FfiConverterOptionTypeTurnCounts.read(from: &buf)
+                turn: FfiConverterOptionTypeTurnCounts.read(from: &buf), 
+                permissionV2: FfiConverterOptionTypePermissionAnswersV2.read(from: &buf)
         )
     }
 
@@ -5193,6 +5206,7 @@ public struct FfiConverterTypeNotificationDto: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.fallbackBody, into: &buf)
         FfiConverterOptionTypeNotificationActivity.write(value.activity, into: &buf)
         FfiConverterOptionTypeTurnCounts.write(value.turn, into: &buf)
+        FfiConverterOptionTypePermissionAnswersV2.write(value.permissionV2, into: &buf)
     }
 }
 
@@ -5447,6 +5461,117 @@ public func FfiConverterTypePermissionAnswers_lift(_ buf: RustBuffer) throws -> 
 #endif
 public func FfiConverterTypePermissionAnswers_lower(_ value: PermissionAnswers) -> RustBuffer {
     return FfiConverterTypePermissionAnswers.lower(value)
+}
+
+
+/**
+ * What a PERMISSION_REJECT notification's one answer sends: a harness
+ * permission.v2's bound reject, exactly what its card sends for that option
+ * (`crate::permission_v2::reject_request`). There is never an allow here.
+ */
+public struct PermissionAnswersV2 {
+    /**
+     * `<session_id>:<request_seq>`, handed back verbatim.
+     */
+    public var requestId: String
+    /**
+     * The request's one option meaning `reject` for this once.
+     */
+    public var rejectOptionId: String
+    /**
+     * That option's label: the answer's `body`.
+     */
+    public var rejectLabel: String
+    /**
+     * Copied from the request into the answer, never computed.
+     */
+    public var subject: GateSubjectBinding
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * `<session_id>:<request_seq>`, handed back verbatim.
+         */requestId: String, 
+        /**
+         * The request's one option meaning `reject` for this once.
+         */rejectOptionId: String, 
+        /**
+         * That option's label: the answer's `body`.
+         */rejectLabel: String, 
+        /**
+         * Copied from the request into the answer, never computed.
+         */subject: GateSubjectBinding) {
+        self.requestId = requestId
+        self.rejectOptionId = rejectOptionId
+        self.rejectLabel = rejectLabel
+        self.subject = subject
+    }
+}
+
+
+
+extension PermissionAnswersV2: Equatable, Hashable {
+    public static func ==(lhs: PermissionAnswersV2, rhs: PermissionAnswersV2) -> Bool {
+        if lhs.requestId != rhs.requestId {
+            return false
+        }
+        if lhs.rejectOptionId != rhs.rejectOptionId {
+            return false
+        }
+        if lhs.rejectLabel != rhs.rejectLabel {
+            return false
+        }
+        if lhs.subject != rhs.subject {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(requestId)
+        hasher.combine(rejectOptionId)
+        hasher.combine(rejectLabel)
+        hasher.combine(subject)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePermissionAnswersV2: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PermissionAnswersV2 {
+        return
+            try PermissionAnswersV2(
+                requestId: FfiConverterString.read(from: &buf), 
+                rejectOptionId: FfiConverterString.read(from: &buf), 
+                rejectLabel: FfiConverterString.read(from: &buf), 
+                subject: FfiConverterTypeGateSubjectBinding.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PermissionAnswersV2, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.requestId, into: &buf)
+        FfiConverterString.write(value.rejectOptionId, into: &buf)
+        FfiConverterString.write(value.rejectLabel, into: &buf)
+        FfiConverterTypeGateSubjectBinding.write(value.subject, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePermissionAnswersV2_lift(_ buf: RustBuffer) throws -> PermissionAnswersV2 {
+    return try FfiConverterTypePermissionAnswersV2.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePermissionAnswersV2_lower(_ value: PermissionAnswersV2) -> RustBuffer {
+    return FfiConverterTypePermissionAnswersV2.lower(value)
 }
 
 
@@ -5767,6 +5892,10 @@ public struct PlannedNotification {
      * Set exactly when `category` is `Gate`.
      */
     public var gate: GateAnswers?
+    /**
+     * Set exactly when `category` is `PermissionReject`.
+     */
+    public var permissionV2: PermissionAnswersV2?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5781,7 +5910,10 @@ public struct PlannedNotification {
          */permission: PermissionAnswers?, 
         /**
          * Set exactly when `category` is `Gate`.
-         */gate: GateAnswers?) {
+         */gate: GateAnswers?, 
+        /**
+         * Set exactly when `category` is `PermissionReject`.
+         */permissionV2: PermissionAnswersV2? = nil) {
         self.id = id
         self.roomId = roomId
         self.eventId = eventId
@@ -5791,6 +5923,7 @@ public struct PlannedNotification {
         self.category = category
         self.permission = permission
         self.gate = gate
+        self.permissionV2 = permissionV2
     }
 }
 
@@ -5825,6 +5958,9 @@ extension PlannedNotification: Equatable, Hashable {
         if lhs.gate != rhs.gate {
             return false
         }
+        if lhs.permissionV2 != rhs.permissionV2 {
+            return false
+        }
         return true
     }
 
@@ -5838,6 +5974,7 @@ extension PlannedNotification: Equatable, Hashable {
         hasher.combine(category)
         hasher.combine(permission)
         hasher.combine(gate)
+        hasher.combine(permissionV2)
     }
 }
 
@@ -5857,7 +5994,8 @@ public struct FfiConverterTypePlannedNotification: FfiConverterRustBuffer {
                 body: FfiConverterString.read(from: &buf), 
                 category: FfiConverterTypeNotificationCategory.read(from: &buf), 
                 permission: FfiConverterOptionTypePermissionAnswers.read(from: &buf), 
-                gate: FfiConverterOptionTypeGateAnswers.read(from: &buf)
+                gate: FfiConverterOptionTypeGateAnswers.read(from: &buf), 
+                permissionV2: FfiConverterOptionTypePermissionAnswersV2.read(from: &buf)
         )
     }
 
@@ -5871,6 +6009,7 @@ public struct FfiConverterTypePlannedNotification: FfiConverterRustBuffer {
         FfiConverterTypeNotificationCategory.write(value.category, into: &buf)
         FfiConverterOptionTypePermissionAnswers.write(value.permission, into: &buf)
         FfiConverterOptionTypeGateAnswers.write(value.gate, into: &buf)
+        FfiConverterOptionTypePermissionAnswersV2.write(value.permissionV2, into: &buf)
     }
 }
 
@@ -15050,6 +15189,14 @@ public enum NotificationAnswer {
      */
     case gateV2(roomId: String, gateEventId: String, gate: GateV2Decision, optionId: String, comment: String?
     )
+    /**
+     * A harness permission.v2's Reject: a `dev.agentpod.permission.answer.v2`
+     * referencing `permission_event_id` (the prose message that asked), sent
+     * with `send_permission_reject_v2_to` — what the card sends for that
+     * option. Never an allow.
+     */
+    case permissionRejectV2(roomId: String, permissionEventId: String, answers: PermissionAnswersV2
+    )
 }
 
 
@@ -15070,6 +15217,9 @@ public struct FfiConverterTypeNotificationAnswer: FfiConverterRustBuffer {
         )
         
         case 3: return .gateV2(roomId: try FfiConverterString.read(from: &buf), gateEventId: try FfiConverterString.read(from: &buf), gate: try FfiConverterTypeGateV2Decision.read(from: &buf), optionId: try FfiConverterString.read(from: &buf), comment: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 4: return .permissionRejectV2(roomId: try FfiConverterString.read(from: &buf), permissionEventId: try FfiConverterString.read(from: &buf), answers: try FfiConverterTypePermissionAnswersV2.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -15103,6 +15253,13 @@ public struct FfiConverterTypeNotificationAnswer: FfiConverterRustBuffer {
             FfiConverterTypeGateV2Decision.write(gate, into: &buf)
             FfiConverterString.write(optionId, into: &buf)
             FfiConverterOptionString.write(comment, into: &buf)
+            
+        
+        case let .permissionRejectV2(roomId,permissionEventId,answers):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(roomId, into: &buf)
+            FfiConverterString.write(permissionEventId, into: &buf)
+            FfiConverterTypePermissionAnswersV2.write(answers, into: &buf)
             
         }
     }
@@ -15162,6 +15319,14 @@ public enum NotificationCategory {
      * A decision that must be read in the app first. Only "Open".
      */
     case decision
+    /**
+     * A harness permission.v2 a notification may reject but never allow:
+     * Reject / Open. Reject sends the request's one reject-once option as a
+     * bound `dev.agentpod.permission.answer.v2` ([`PermissionAnswersV2`]).
+     * No Allow, because a notification cannot show the preview an allow
+     * needs.
+     */
+    case permissionReject
 }
 
 
@@ -15184,6 +15349,8 @@ public struct FfiConverterTypeNotificationCategory: FfiConverterRustBuffer {
         case 4: return .gateReview
         
         case 5: return .decision
+        
+        case 6: return .permissionReject
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -15211,6 +15378,10 @@ public struct FfiConverterTypeNotificationCategory: FfiConverterRustBuffer {
         
         case .decision:
             writeInt(&buf, Int32(5))
+        
+        
+        case .permissionReject:
+            writeInt(&buf, Int32(6))
         
         }
     }
@@ -18192,6 +18363,30 @@ fileprivate struct FfiConverterOptionTypePermissionAnswers: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypePermissionAnswers.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePermissionAnswersV2: FfiConverterRustBuffer {
+    typealias SwiftType = PermissionAnswersV2?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePermissionAnswersV2.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePermissionAnswersV2.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }

@@ -14,6 +14,11 @@ to v0.1.2 predate this file.
   console. The answer is tied to the exact request you saw. When the request can't be shown in
   full, the desktop still offers only Reject and says why. After you answer, the card says it is
   waiting for the agent to confirm, not the board.
+- An agent's permission request can now be rejected from its notification, on iOS, Android and
+  desktop. Until now the notification for a request that shows what the agent would do offered
+  only "Open". "Reject" answers it exactly as the card's Reject does, for this once; it never
+  means "never allow", and a request with no single such option still only offers "Open". There
+  is still no Allow on the notification: allowing needs the card, which shows what would run.
 
 ## v0.1.10 — 2026-12-01
 

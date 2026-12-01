@@ -42,6 +42,12 @@ pub enum NotificationCategory {
     GateReview,
     /// A decision that must be read in the app first. Only "Open".
     Decision,
+    /// A harness permission.v2 a notification may reject but never allow:
+    /// Reject / Open. Reject sends the request's one reject-once option as a
+    /// bound `dev.agentpod.permission.answer.v2` ([`PermissionAnswersV2`]).
+    /// No Allow, because a notification cannot show the preview an allow
+    /// needs.
+    PermissionReject,
 }
 
 impl NotificationCategory {
@@ -55,6 +61,7 @@ impl NotificationCategory {
             Self::Gate => "GATE",
             Self::GateReview => "GATE_REVIEW",
             Self::Decision => "DECISION",
+            Self::PermissionReject => "PERMISSION_REJECT",
         }
     }
 }
@@ -65,6 +72,22 @@ impl NotificationCategory {
 pub struct PermissionAnswers {
     pub allow_option_id: String,
     pub reject_option_id: String,
+}
+
+/// What a PERMISSION_REJECT notification's one answer sends: a harness
+/// permission.v2's bound reject, exactly what its card sends for that option
+/// (`crate::permission_v2::reject_request`). There is never an allow here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionAnswersV2 {
+    /// `<session_id>:<request_seq>`, handed back verbatim.
+    pub request_id: String,
+    /// The request's one option meaning `reject` for this once.
+    pub reject_option_id: String,
+    /// That option's label: the answer's `body`.
+    pub reject_label: String,
+    /// Copied from the request into the answer, never computed.
+    pub subject: crate::gate_v2::GateSubjectBinding,
 }
 
 /// Which gate.v2 option each of a GATE notification's actions sends — by
@@ -181,6 +204,9 @@ pub struct NotificationDto {
     /// sets this from it; every constructor here leaves it `None`.
     #[uniffi(default = None)]
     pub turn: Option<TurnCounts>,
+    /// Set exactly when `category` is `PermissionReject`.
+    #[uniffi(default = None)]
+    pub permission_v2: Option<PermissionAnswersV2>,
 }
 
 /// A turn's tool calls: how many it made and how many of those failed.
@@ -257,6 +283,7 @@ impl NotificationDto {
             fallback_body: None,
             activity: None,
             turn: None,
+            permission_v2: None,
         }
     }
 
@@ -410,13 +437,6 @@ pub fn notification_for_row(
             // with a limit): read in the app. A question bound to a subject
             // approves what only its card can show, so it only opens too.
             //
-            // A harness permission.v2 only opens as well. A notification
-            // shows no preview, so it never allows; and a lock-screen Reject
-            // would have to answer with the bound permission.answer.v2 — a
-            // new answer for every host's action handler — where the typed
-            // "Reject" a v1 action sends is unbound. Open is the honest
-            // offer until a bound reject is wired end to end.
-            //
             // A card waiting on a person only opens too: every resume needs
             // an instruction a notification cannot check, and archiving a
             // card from the lock screen is not a choice to make unread.
@@ -426,10 +446,25 @@ pub fn notification_for_row(
             // a comment saying why.
             if decision.question_v2.is_some()
                 || decision.delivery_v2.is_some()
-                || decision.permission_v2.is_some()
                 || decision.attention_v2.is_some()
             {
                 return Some(base);
+            }
+            // A harness permission.v2 never allows from a notification: a
+            // notification shows no preview, and nobody allows what they
+            // were not shown. It may reject — with the request's one
+            // reject-once option, sent bound as its card sends it — and
+            // otherwise only opens. The typed "Reject" a v1 action sends is
+            // unbound, so the PERMISSION category is never used for it.
+            if let Some(permission) = &decision.permission_v2 {
+                return Some(match permission_v2_answers(permission) {
+                    Some(answers) => NotificationDto {
+                        category: NotificationCategory::PermissionReject,
+                        permission_v2: Some(answers),
+                        ..base
+                    },
+                    None => base,
+                });
             }
             if let Some(gate_id) = &decision.subject {
                 return Some(match gate_answers(decision, gate_id) {
@@ -526,6 +561,41 @@ pub fn permission_answers(decision: &CustomEventDecision) -> Option<PermissionAn
     Some(PermissionAnswers {
         allow_option_id: allow.id.clone(),
         reject_option_id: reject.id.clone(),
+    })
+}
+
+/// What a PERMISSION_REJECT notification's Reject sends for a harness
+/// permission.v2, or `None` when it should only open.
+///
+/// The request's **one** option meaning `reject` for this once — scope
+/// `once`, or no scope — and nothing when it has none or several (a
+/// notification cannot say which). **A wider reject is never taken for
+/// it**: "Reject" on a lock screen must not mean "never allow". An allowing
+/// option is never carried, whatever the preview.
+pub fn permission_v2_answers(
+    permission: &crate::permission_v2::PermissionV2Decision,
+) -> Option<PermissionAnswersV2> {
+    use crate::gate_v2::{GateOptionMeaning, OptionScope};
+    let mut rejects = permission.options.iter().filter(|o| {
+        o.meaning == GateOptionMeaning::Reject && matches!(o.scope, None | Some(OptionScope::Once))
+    });
+    let option = rejects.next()?;
+    if rejects.next().is_some()
+        || option.needs_comment
+        || option.input.is_some()
+        || permission.request_id.is_empty()
+    {
+        return None;
+    }
+    let label = match option.label.trim() {
+        "" => option.id.clone(),
+        label => label.to_string(),
+    };
+    Some(PermissionAnswersV2 {
+        request_id: permission.request_id.clone(),
+        reject_option_id: option.id.clone(),
+        reject_label: label,
+        subject: permission.subject.binding.clone(),
     })
 }
 
@@ -808,6 +878,7 @@ fn activity_for_event(
     }
     match note.category {
         NotificationCategory::Permission
+        | NotificationCategory::PermissionReject
         | NotificationCategory::Gate
         | NotificationCategory::GateReview
         | NotificationCategory::Decision => Some(base(ActivityKind::Decision)),
@@ -1626,6 +1697,10 @@ mod tests {
         assert_eq!(NotificationCategory::Gate.identifier(), "GATE");
         assert_eq!(NotificationCategory::GateReview.identifier(), "GATE_REVIEW");
         assert_eq!(NotificationCategory::Decision.identifier(), "DECISION");
+        assert_eq!(
+            NotificationCategory::PermissionReject.identifier(),
+            "PERMISSION_REJECT"
+        );
     }
 
     // --- the decision envelope (gate.v2, question.v2, delivery.v2)
@@ -1756,12 +1831,27 @@ mod tests {
         assert_eq!(note.permission, None);
     }
 
+    fn corpus_reject() -> PermissionAnswersV2 {
+        PermissionAnswersV2 {
+            request_id: "acps_3f0c:12".into(),
+            reject_option_id: "reject_once".into(),
+            reject_label: "Reject".into(),
+            subject: crate::gate_v2::GateSubjectBinding {
+                id: "acps_3f0c:12".into(),
+                digest: "bb03bfd8ee6d757e6957d029cd6a7b8e004f16386755ce672e3f97f445563878".into(),
+            },
+        }
+    }
+
     #[test]
     fn a_permission_v2_never_allows_from_a_notification() {
         let content = corpus_accept(crate::permission_v2::PERMISSION_V2_EVENT_TYPE, 0);
         let note = notify(message(content.clone()));
-        assert_eq!(note.category, NotificationCategory::Decision);
+        assert_eq!(note.category, NotificationCategory::PermissionReject);
         assert_eq!(note.permission, None, "no Allow once / Reject pair");
+        assert_eq!(note.gate, None);
+        // Reject only: its one reject-once option, bound to the subject.
+        assert_eq!(note.permission_v2, Some(corpus_reject()));
         // The same request from a hub that sends only the v1 card keeps its
         // actions, exactly as before.
         let mut v1 = content;
@@ -1769,6 +1859,67 @@ mod tests {
         let note = notify(message(v1));
         assert_eq!(note.category, NotificationCategory::Permission);
         assert!(note.permission.is_some());
+        assert_eq!(note.permission_v2, None);
+    }
+
+    /// The corpus's permission.v2 with `options` in place of its own.
+    fn permission_v2_with(options: serde_json::Value) -> NotificationDto {
+        let mut content = corpus_accept(crate::permission_v2::PERMISSION_V2_EVENT_TYPE, 0);
+        content["options"] = options;
+        notify(message(content))
+    }
+
+    /// Mutation seen failing: taking any reject (`reject_always` too) as the
+    /// notification's Reject failed it.
+    #[test]
+    fn a_permission_v2_rejects_only_with_its_one_reject_for_this_once() {
+        let allow = json!({"id": "allow_once", "label": "Allow once", "meaning": "approve", "scope": "once"});
+        let never = json!({"id": "reject_always", "label": "Never allow", "meaning": "reject", "scope": "always"});
+        let for_run = json!({"id": "reject_run", "label": "Not this run", "meaning": "reject", "scope": "run"});
+        let once =
+            json!({"id": "reject_once", "label": "Reject", "meaning": "reject", "scope": "once"});
+        let unscoped = json!({"id": "deny", "label": " Deny ", "meaning": "reject"});
+
+        // A wider reject is never "Reject" on a lock screen: only Open.
+        for options in [
+            json!([allow, never]),
+            json!([allow, for_run]),
+            json!([allow, never, for_run]),
+        ] {
+            let note = permission_v2_with(options.clone());
+            assert_eq!(note.category, NotificationCategory::Decision, "{options}");
+            assert_eq!(note.permission_v2, None, "{options}");
+        }
+        // Two that could each be meant: a notification cannot say which.
+        let note = permission_v2_with(json!([allow, once, unscoped]));
+        assert_eq!(note.category, NotificationCategory::Decision);
+        assert_eq!(note.permission_v2, None);
+        // One, beside wider ones, is the one sent.
+        let note = permission_v2_with(json!([allow, never, once, for_run]));
+        assert_eq!(note.category, NotificationCategory::PermissionReject);
+        assert_eq!(note.permission_v2, Some(corpus_reject()));
+        // No scope reads as this once; the label is sent trimmed.
+        let answers = permission_v2_with(json!([unscoped, never]))
+            .permission_v2
+            .expect("an unscoped reject is this once");
+        assert_eq!(answers.reject_option_id, "deny");
+        assert_eq!(answers.reject_label, "Deny");
+    }
+
+    #[test]
+    fn a_withheld_preview_still_rejects_and_never_allows() {
+        let mut content = corpus_accept(crate::permission_v2::PERMISSION_V2_EVENT_TYPE, 0);
+        content["subject"]["preview_complete"] = json!(false);
+        let note = notify(message(content));
+        assert_eq!(note.category, NotificationCategory::PermissionReject);
+        assert_eq!(note.permission, None);
+        assert_eq!(note.permission_v2, Some(corpus_reject()));
+    }
+
+    #[test]
+    fn a_permission_v2_push_is_a_decision_for_the_widgets() {
+        let content = corpus_accept(crate::permission_v2::PERMISSION_V2_EVENT_TYPE, 0);
+        assert_eq!(activity_of(message(content)).kind, ActivityKind::Decision);
     }
 
     #[test]

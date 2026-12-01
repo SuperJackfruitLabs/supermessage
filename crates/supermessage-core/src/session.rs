@@ -1055,6 +1055,29 @@ impl Session {
         Ok(())
     }
 
+    /// Rejects a harness permission.v2 in `room_id` from a notification
+    /// (`NotificationAnswer::PermissionRejectV2`), whether or not that room is
+    /// open, and returns once the homeserver has the event.
+    ///
+    /// `answers` is what the notification carried: the request's one
+    /// reject-once option and the subject binding. Byte-for-byte what
+    /// [`Self::send_permission_answer_v2`] sends for that option from the
+    /// card — both build it through `crate::permission_v2`'s one content
+    /// builder — and checked before anything else. Never an allow.
+    pub async fn send_permission_reject_v2_to(
+        &self,
+        room_id: &str,
+        answers: &crate::notification::PermissionAnswersV2,
+        in_reply_to: &str,
+    ) -> CoreResult<()> {
+        let content = crate::permission_v2::reject_request(answers, in_reply_to)?;
+        let room = self.room_to_answer_in(room_id).await?;
+        room.send_raw("m.room.message", content)
+            .await
+            .map_err(|e| CoreError::Protocol(e.to_string()))?;
+        Ok(())
+    }
+
     /// Answers a card waiting on a person (`crate::attention_v2`) in
     /// `room_id`, whether or not that room is open, and returns once the
     /// homeserver has the event.

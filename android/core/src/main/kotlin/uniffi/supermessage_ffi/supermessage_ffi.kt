@@ -71,6 +71,7 @@ import uniffi.supermessage_core.FfiConverterTypeNotificationDto
 import uniffi.supermessage_core.FfiConverterTypeNotificationMode
 import uniffi.supermessage_core.FfiConverterTypeNotificationResponse
 import uniffi.supermessage_core.FfiConverterTypePermissionAnswers
+import uniffi.supermessage_core.FfiConverterTypePermissionAnswersV2
 import uniffi.supermessage_core.FfiConverterTypePermissionV2Decision
 import uniffi.supermessage_core.FfiConverterTypePersonDto
 import uniffi.supermessage_core.FfiConverterTypePlannedNotification
@@ -126,6 +127,7 @@ import uniffi.supermessage_core.NotificationDto
 import uniffi.supermessage_core.NotificationMode
 import uniffi.supermessage_core.NotificationResponse
 import uniffi.supermessage_core.PermissionAnswers
+import uniffi.supermessage_core.PermissionAnswersV2
 import uniffi.supermessage_core.PermissionV2Decision
 import uniffi.supermessage_core.PersonDto
 import uniffi.supermessage_core.PlannedNotification
@@ -191,6 +193,7 @@ import uniffi.supermessage_core.RustBuffer as RustBufferNotificationDto
 import uniffi.supermessage_core.RustBuffer as RustBufferNotificationMode
 import uniffi.supermessage_core.RustBuffer as RustBufferNotificationResponse
 import uniffi.supermessage_core.RustBuffer as RustBufferPermissionAnswers
+import uniffi.supermessage_core.RustBuffer as RustBufferPermissionAnswersV2
 import uniffi.supermessage_core.RustBuffer as RustBufferPermissionV2Decision
 import uniffi.supermessage_core.RustBuffer as RustBufferPersonDto
 import uniffi.supermessage_core.RustBuffer as RustBufferPlannedNotification
@@ -1295,6 +1298,8 @@ internal open class UniffiVTableCallbackInterfaceHostSecretStore(
 
 
 
+
+
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -1463,6 +1468,8 @@ internal interface UniffiLib : Library {
     fun uniffi_supermessage_ffi_fn_method_core_send_permission_answer(`ptr`: Pointer,`roomId`: RustBuffer.ByValue,`optionId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_supermessage_ffi_fn_method_core_send_permission_answer_v2(`ptr`: Pointer,`roomId`: RustBuffer.ByValue,`permission`: RustBufferPermissionV2Decision.ByValue,`optionId`: RustBuffer.ByValue,`inReplyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    fun uniffi_supermessage_ffi_fn_method_core_send_permission_reject_v2_to(`ptr`: Pointer,`roomId`: RustBuffer.ByValue,`answers`: RustBufferPermissionAnswersV2.ByValue,`inReplyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     fun uniffi_supermessage_ffi_fn_method_core_send_question_answer_v2(`ptr`: Pointer,`roomId`: RustBuffer.ByValue,`question`: RustBufferQuestionV2Decision.ByValue,`optionId`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`inReplyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -2052,6 +2059,8 @@ internal interface UniffiLib : Library {
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_send_permission_answer_v2(
     ): Short
+    fun uniffi_supermessage_ffi_checksum_method_core_send_permission_reject_v2_to(
+    ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_send_question_answer_v2(
     ): Short
     fun uniffi_supermessage_ffi_checksum_method_core_send_reply(
@@ -2548,6 +2557,9 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_send_permission_answer_v2() != 62009.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_supermessage_ffi_checksum_method_core_send_permission_reject_v2_to() != 43578.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_supermessage_ffi_checksum_method_core_send_question_answer_v2() != 6828.toShort()) {
@@ -3596,6 +3608,15 @@ public interface CoreInterface {
      * — referencing `in_reply_to`. The room need not be open.
      */
     fun `sendPermissionAnswerV2`(`roomId`: kotlin.String, `permission`: PermissionV2Decision, `optionId`: kotlin.String, `inReplyTo`: kotlin.String)
+    
+    /**
+     * Reject a harness permission.v2 from a notification — its
+     * `NotificationAnswer::PermissionRejectV2` — in a room that need not be
+     * open. `answers` is what the notification carried; the core checks it
+     * and sends the same `dev.agentpod.permission.answer.v2` the card sends
+     * for that option, referencing `in_reply_to`. Never an allow.
+     */
+    fun `sendPermissionRejectV2To`(`roomId`: kotlin.String, `answers`: PermissionAnswersV2, `inReplyTo`: kotlin.String)
     
     /**
      * Answer a question.v2 from its card (`supermessage_core::question_v2`).
@@ -5080,6 +5101,25 @@ open class Core: Disposable, AutoCloseable, CoreInterface {
     uniffiRustCallWithError(FfiException) { _status ->
     UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_send_permission_answer_v2(
         it, FfiConverterString.lower(`roomId`),FfiConverterTypePermissionV2Decision.lower(`permission`),FfiConverterString.lower(`optionId`),FfiConverterString.lower(`inReplyTo`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Reject a harness permission.v2 from a notification — its
+     * `NotificationAnswer::PermissionRejectV2` — in a room that need not be
+     * open. `answers` is what the notification carried; the core checks it
+     * and sends the same `dev.agentpod.permission.answer.v2` the card sends
+     * for that option, referencing `in_reply_to`. Never an allow.
+     */
+    @Throws(FfiException::class)override fun `sendPermissionRejectV2To`(`roomId`: kotlin.String, `answers`: PermissionAnswersV2, `inReplyTo`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.INSTANCE.uniffi_supermessage_ffi_fn_method_core_send_permission_reject_v2_to(
+        it, FfiConverterString.lower(`roomId`),FfiConverterTypePermissionAnswersV2.lower(`answers`),FfiConverterString.lower(`inReplyTo`),_status)
 }
     }
     
@@ -8746,6 +8786,10 @@ public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.Str
         }
     }
 }
+
+
+
+
 
 
 

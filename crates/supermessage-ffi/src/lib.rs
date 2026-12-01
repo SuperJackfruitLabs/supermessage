@@ -1281,6 +1281,24 @@ impl Core {
         ))?;
         Ok(())
     }
+
+    /// Reject a harness permission.v2 from a notification — its
+    /// `NotificationAnswer::PermissionRejectV2` — in a room that need not be
+    /// open. `answers` is what the notification carried; the core checks it
+    /// and sends the same `dev.agentpod.permission.answer.v2` the card sends
+    /// for that option, referencing `in_reply_to`. Never an allow.
+    pub fn send_permission_reject_v2_to(
+        &self,
+        room_id: String,
+        answers: supermessage_core::notification::PermissionAnswersV2,
+        in_reply_to: String,
+    ) -> Result<(), FfiError> {
+        self.block(
+            self.session
+                .send_permission_reject_v2_to(&room_id, &answers, &in_reply_to),
+        )?;
+        Ok(())
+    }
 }
 
 impl Core {

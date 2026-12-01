@@ -306,7 +306,8 @@ event id.
 
 On iOS the same event notifies through the core too
 (`core::notification::notification_for_row`): a permission request with Allow
-once and Reject gets the PERMISSION category, a gate with Approve or Reject the
+once and Reject gets the PERMISSION category, a permission.v2 with one
+reject-once option PERMISSION_REJECT (§5c), a gate with Approve or Reject the
 GATE category, anything else DECISION ("Open" only).
 
 ### 5a. gate.v2 — options and a subject from the gate
@@ -709,11 +710,20 @@ judges a harness permission).
   preview, even one a host put back. The hub judges the rest (session,
   sequence, digest, pending, unexpired, the answerer's grant) and records who
   answered.
-- **Notifications.** A permission.v2 notifies in the DECISION category
-  ("Open" only): no Allow from a lock screen, because it cannot show the
-  preview, and no Reject either, because the v1 action sends an unbound typed
-  name and a bound reject is not wired through the notification answer yet. A
-  v1-only permission keeps Allow once / Reject as before.
+- **Notifications.** A permission.v2 notifies in the `PERMISSION_REJECT`
+  category: Reject and Open, never Allow, because a notification cannot show
+  the preview an allow needs. Reject sends the request's **one** option
+  meaning `reject` with scope `once` (or no scope) as a bound
+  permission.answer.v2 (`NotificationAnswer::PermissionRejectV2`, sent with
+  `send_permission_reject_v2_to`): request, option, label and binding are
+  carried in the user info under `sm.permissionV2.*`, and the content is built
+  by the same function as the card's answer, so the two are byte for byte
+  alike. A wider reject (`always`, `run`) is never taken for it: a request
+  with no reject-once option, or with more than one candidate, notifies in the
+  DECISION category ("Open" only). The core refuses a reject whose binding is
+  incomplete or names another request, and the action opens the room when any
+  of it is missing. Its widget only opens, as before. A v1-only permission
+  keeps Allow once / Reject as before.
 
 ### 5d. attention.v2 — a card waiting on a person
 

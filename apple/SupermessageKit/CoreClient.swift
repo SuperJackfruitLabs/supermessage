@@ -473,6 +473,17 @@ public actor CoreClient {
         }
     }
 
+    /// Reject a harness permission.v2 from a notification. `answers` is what
+    /// the notification carried; the core checks it and sends what the card
+    /// sends for that option.
+    public func sendPermissionRejectV2To(
+        roomId: String, answers: PermissionAnswersV2, inReplyTo: String
+    ) async throws {
+        try await run {
+            try $0.sendPermissionRejectV2To(roomId: roomId, answers: answers, inReplyTo: inReplyTo)
+        }
+    }
+
     // MARK: - Media and attachments
 
     public func roomAvatar(roomId: String) async throws -> String? {

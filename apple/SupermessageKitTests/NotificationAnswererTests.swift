@@ -13,6 +13,7 @@ private actor StubAnswering: NotificationAnswering {
         case gate(
             roomId: String, gateId: String, optionId: String, comment: String?, inReplyTo: String,
             prompt: String)
+        case permissionRejectV2(roomId: String, answers: PermissionAnswersV2, inReplyTo: String)
     }
 
     private(set) var calls: [Call] = []
@@ -44,6 +45,13 @@ private actor StubAnswering: NotificationAnswering {
             .gate(
                 roomId: roomId, gateId: gateId, optionId: optionId, comment: comment,
                 inReplyTo: inReplyTo, prompt: prompt))
+        try await outcome()
+    }
+
+    func sendPermissionRejectV2To(
+        roomId: String, answers: PermissionAnswersV2, inReplyTo: String
+    ) async throws {
+        calls.append(.permissionRejectV2(roomId: roomId, answers: answers, inReplyTo: inReplyTo))
         try await outcome()
     }
 
@@ -79,6 +87,21 @@ struct NotificationAnswererTests {
                 .gate(
                     roomId: "!a", gateId: "gate-1", optionId: "request_changes",
                     comment: "Add a test first.", inReplyTo: "$g", prompt: "Ship it?"),
+            ])
+    }
+
+    @Test("a permission.v2 Reject sends the bound answer, referencing the permission's message")
+    func permissionRejectV2() async {
+        let core = StubAnswering()
+        let answers = PermissionAnswersV2(
+            requestId: "acps_1:3", rejectOptionId: "reject_once", rejectLabel: "Reject",
+            subject: GateSubjectBinding(id: "acps_1:3", digest: "sha256:3"))
+        let landed = await NotificationAnswerer.send(
+            .permissionRejectV2(roomId: "!a", permissionEventId: "$p", answers: answers), via: core)
+        #expect(landed)
+        #expect(
+            await core.calls == [
+                .restore, .permissionRejectV2(roomId: "!a", answers: answers, inReplyTo: "$p"),
             ])
     }
 

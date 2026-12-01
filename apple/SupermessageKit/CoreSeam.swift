@@ -295,6 +295,12 @@ public protocol NotificationAnswering: Sendable {
     func sendPermissionAnswerV2(
         roomId: String, permission: PermissionV2Decision, optionId: String, inReplyTo: String
     ) async throws
+    /// A harness permission.v2's bound reject, from a notification — its
+    /// `NotificationAnswer.permissionRejectV2`, referencing the prose message
+    /// that asked. Never an allow.
+    func sendPermissionRejectV2To(
+        roomId: String, answers: PermissionAnswersV2, inReplyTo: String
+    ) async throws
     /// A card waiting on a person (attention.v2), answered from its card —
     /// which needs no focused timeline either.
     func sendAttentionAnswerV2(
@@ -315,6 +321,12 @@ extension NotificationAnswering {
 
     public func sendPermissionAnswerV2(
         roomId: String, permission: PermissionV2Decision, optionId: String, inReplyTo: String
+    ) async throws {
+        throw CancellationError()
+    }
+
+    public func sendPermissionRejectV2To(
+        roomId: String, answers: PermissionAnswersV2, inReplyTo: String
     ) async throws {
         throw CancellationError()
     }

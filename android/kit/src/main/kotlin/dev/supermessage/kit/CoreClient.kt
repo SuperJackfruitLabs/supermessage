@@ -10,6 +10,7 @@ import uniffi.supermessage_core.MediaFile
 import uniffi.supermessage_core.AttentionV2Decision
 import uniffi.supermessage_core.ChecksWaitingDecision
 import uniffi.supermessage_core.GateV2Decision
+import uniffi.supermessage_core.PermissionAnswersV2
 import uniffi.supermessage_core.PermissionV2Decision
 import uniffi.supermessage_core.QuestionV2Decision
 import uniffi.supermessage_core.NotificationDto
@@ -321,6 +322,14 @@ class CoreClient(
         inReplyTo: String,
     ) {
         run { it.sendGateDecisionV2To(roomId, gate, optionId, comment, inReplyTo) }
+    }
+
+    override suspend fun sendPermissionRejectV2To(
+        roomId: String,
+        answers: PermissionAnswersV2,
+        inReplyTo: String,
+    ) {
+        run { it.sendPermissionRejectV2To(roomId, answers, inReplyTo) }
     }
 
     // MARK: - Block and report

@@ -12,7 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.supermessage_core.GateSubjectBinding
 import uniffi.supermessage_core.NotificationAnswer
+import uniffi.supermessage_core.PermissionAnswersV2
 
 /** `NotificationAnswererTests.swift:58-127`, with a recording fake. */
 class NotificationAnswererTest {
@@ -39,6 +41,12 @@ class NotificationAnswererTest {
             calls += "gate $roomId $gateId $optionId $comment $inReplyTo $prompt"
             if (refuses) throw IllegalStateException("refused")
         }
+
+        override suspend fun sendPermissionRejectV2To(roomId: String, answers: PermissionAnswersV2, inReplyTo: String) {
+            calls += "permission.v2 $roomId ${answers.requestId} ${answers.rejectOptionId} " +
+                "${answers.rejectLabel} ${answers.subject.id}#${answers.subject.digest} $inReplyTo"
+            if (refuses) throw IllegalStateException("refused")
+        }
     }
 
     private val permission = NotificationAnswer.Permission(roomId = "!r:x", optionId = "allow_once")
@@ -62,6 +70,39 @@ class NotificationAnswererTest {
             listOf("restore", "gate !r:x g1 request_changes needs tests \$gate Ship it?"),
             fake.calls,
         )
+    }
+
+    private val permissionReject = NotificationAnswer.PermissionRejectV2(
+        roomId = "!r:x",
+        permissionEventId = "\$ask",
+        answers = PermissionAnswersV2(
+            requestId = "acps_1:3",
+            rejectOptionId = "reject_once",
+            rejectLabel = "Reject",
+            subject = GateSubjectBinding(id = "acps_1:3", digest = "sha256:3"),
+        ),
+    )
+
+    @Test
+    fun aPermissionV2RejectSendsTheBoundAnswerReferencingTheRequest() = runBlocking {
+        val fake = Fake()
+        assertTrue(NotificationAnswerer.send(permissionReject, fake, 1_000, scope))
+        assertEquals(
+            listOf("restore", "permission.v2 !r:x acps_1:3 reject_once Reject acps_1:3#sha256:3 \$ask"),
+            fake.calls,
+        )
+    }
+
+    @Test
+    fun aDoubleThatCannotRejectBoundReadsAsNotSent() = runBlocking {
+        val old = object : NotificationAnswering {
+            override suspend fun restoreSessionQuietly() = true
+            override suspend fun sendPermissionAnswer(roomId: String, optionId: String) = Unit
+            override suspend fun sendGateDecisionTo(
+                roomId: String, gateId: String, optionId: String, comment: String?, inReplyTo: String, prompt: String,
+            ) = Unit
+        }
+        assertFalse(NotificationAnswerer.send(permissionReject, old, 1_000, scope))
     }
 
     @Test

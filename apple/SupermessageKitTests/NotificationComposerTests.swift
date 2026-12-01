@@ -275,6 +275,43 @@ struct NotificationComposerTests {
                 == [NotificationKeys.roomId: "!a"])
     }
 
+    static let permissionReject = PermissionAnswersV2(
+        requestId: "acps_1:3", rejectOptionId: "reject_once", rejectLabel: "Reject",
+        subject: GateSubjectBinding(id: "acps_1:3", digest: "sha256:3"))
+
+    @Test("a permission.v2 offers Reject and Open, and its Reject sends the bound answer it carried")
+    func permissionV2RejectDecodes() {
+        #expect(
+            notificationCategoryIdentifier(category: .permissionReject)
+                == LocalNotification.Category.permissionReject.rawValue)
+        #expect(
+            notificationActions(category: .permissionReject).map(\.id)
+                == [NotificationKeys.rejectPermissionV2Action, NotificationKeys.openAction])
+        let note = LocalNotification(
+            decided: NotificationDto(
+                roomId: "!a", eventId: "$p", title: "Room !a", subtitle: "Permission",
+                body: "Allow Run the tests?", category: .permissionReject, permission: nil,
+                gate: nil, threadId: "!a", suppress: nil, fallbackTitle: nil, fallbackBody: nil,
+                activity: nil, permissionV2: Self.permissionReject))
+        #expect(note.category == .permissionReject)
+        #expect(note.permissionV2 == Self.permissionReject)
+        #expect(note.planned.permissionV2 == Self.permissionReject)
+        let info = NotificationKeys.userInfo(for: note)
+        #expect(
+            NotificationKeys.response(
+                actionIdentifier: NotificationKeys.rejectPermissionV2Action, userInfo: info)
+                == .answer(
+                    answer: .permissionRejectV2(
+                        roomId: "!a", permissionEventId: "$p", answers: Self.permissionReject)))
+        // The v1 buttons answer nothing on it: it carries no v1 option.
+        #expect(
+            NotificationKeys.response(actionIdentifier: NotificationKeys.allowAction, userInfo: info)
+                == .open(roomId: "!a"))
+        #expect(
+            NotificationKeys.response(actionIdentifier: NotificationKeys.rejectAction, userInfo: info)
+                == .open(roomId: "!a"))
+    }
+
     @Test("a planned notification survives the Swift value both ways")
     func plannedRoundTrips() {
         let failed = answerFailedNotification(roomId: "!a")
