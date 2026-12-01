@@ -1,4 +1,6 @@
-import type { CustomEventDecision, CustomEventDecisionOption, CustomEventOutcome, EnvelopeOption } from "$lib/ipc";
+import type { CustomEventDecision, CustomEventOutcome, DecisionChoice } from "$lib/ipc";
+
+export type { DecisionChoice };
 
 /**
  * How a decision's answers are laid out and acknowledged — iOS's
@@ -7,12 +9,6 @@ import type { CustomEventDecision, CustomEventDecisionOption, CustomEventOutcome
  */
 export type OptionRole = "approve" | "requestChanges" | "reject" | "other";
 
-/**
- * An answer a card offers: a plain option, or a decision envelope's, which also says what it means,
- * how far it reaches and who may take it.
- */
-export type DecisionChoice = CustomEventDecisionOption &
-  Partial<Pick<EnvelopeOption, "meaning" | "scope" | "requires">>;
 
 export function optionRole(option: DecisionChoice): OptionRole {
   // A harness permission.v2's option says what it means; its id is the harness's own.
@@ -39,11 +35,28 @@ export interface ArrangedOptions {
   rejections: DecisionChoice[];
 }
 
-/** One answer leads (the first non-reject), the rest follow, rejections last. */
+/**
+ * One answer leads (the first non-reject), the rest follow, rejections last. Options that say what
+ * they mean (a permission.v2's) lead only with an approval, as on the phones: a neutral choice
+ * never takes the filled button.
+ */
 export function arrangeOptions(options: DecisionChoice[]): ArrangedOptions {
   const rejections = options.filter((o) => optionRole(o) === "reject");
   const rest = options.filter((o) => optionRole(o) !== "reject");
-  return { primary: rest[0] ?? null, secondaries: rest.slice(1), rejections };
+  const byMeaning = options.some((o) => o.meaning !== undefined);
+  const lead = byMeaning ? rest.findIndex((o) => o.meaning === "approve") : rest.length > 0 ? 0 : -1;
+  if (lead < 0) return { primary: null, secondaries: rest, rejections };
+  return { primary: rest[lead], secondaries: rest.filter((_, i) => i !== lead), rejections };
+}
+
+/**
+ * Whether choosing `option` first asks "what needs changing?". A permission.v2's answer carries no
+ * comment, so it never asks (the core forces `needsComment` off there); anything else asks for
+ * "Request changes".
+ */
+export function asksForComment(decision: CustomEventDecision, option: DecisionChoice): boolean {
+  if (decision.permissionV2) return false;
+  return optionRole(option) === "requestChanges";
 }
 
 /**
@@ -229,9 +242,10 @@ export function heldLine(outcome: CustomEventOutcome, nowMs: number): string | n
 }
 
 /**
- * Who confirms an answer this device sent: a board for a gate, the agent's host for a permission
- * (whose outcome closes the card, `core::permission_v2::resolved_permissions`).
+ * Who confirms an answer this device sent: the agent's host for a harness permission.v2 (whose
+ * outcome closes the card, `core::permission_v2::resolved_permissions`), the board for anything
+ * else. A v1 permission keeps the line it always had, as on the phones.
  */
 export function waitingLine(decision: CustomEventDecision): string {
-  return decision.subject === null ? "Waiting for the agent to confirm" : "Waiting for the board to confirm";
+  return decision.permissionV2 ? "Waiting for the agent to confirm" : "Waiting for the board to confirm";
 }

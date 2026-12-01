@@ -1,12 +1,12 @@
 <script lang="ts">
   import type {
     CustomEventDecision,
-    CustomEventDecisionOption,
+    DecisionChoice,
     ItemView,
     TimelineItem,
   } from "$lib/ipc";
   import type { AnsweredDecision } from "$lib/stores/answeredDecisions.svelte";
-  import { answerElsewhere, answeredWhen, arrangeOptions, checkLines, decisionChoices, heldLine, optionCaption, optionRole, quorumProgress, receiptOutcome, releaseLine, waitingLine } from "./decisionView";
+  import { answerElsewhere, answeredWhen, arrangeOptions, asksForComment, checkLines, decisionChoices, heldLine, optionCaption, quorumProgress, receiptOutcome, releaseLine, waitingLine } from "./decisionView";
   import { cubicOut } from "svelte/easing";
   import InlineFailure from "./InlineFailure.svelte";
   import RequestChangesDialog from "./RequestChangesDialog.svelte";
@@ -100,7 +100,7 @@
   let sending = $state(false);
   let failed = $state(false);
   /** The option whose "what needs changing?" dialog is open. */
-  let asking = $state<CustomEventDecisionOption | null>(null);
+  let asking = $state<DecisionChoice | null>(null);
   /** Set only after the send landed, never while it is in flight or failed. */
   let answeredLocal = $state<AnsweredDecision | null>(null);
   const answered = $derived(answeredHere ?? answeredLocal);
@@ -111,7 +111,7 @@
    */
   async function decide(
     d: CustomEventDecision,
-    option: CustomEventDecisionOption,
+    option: DecisionChoice,
     comment: string | null,
   ): Promise<boolean> {
     if (sending) return false;
@@ -136,8 +136,8 @@
   }
 
   /** "Request changes" asks for a reason first; every other answer goes straight out. */
-  function choose(d: CustomEventDecision, option: CustomEventDecisionOption): void {
-    if (optionRole(option) === "requestChanges") {
+  function choose(d: CustomEventDecision, option: DecisionChoice): void {
+    if (asksForComment(d, option)) {
       failed = false; // an earlier plain failure must not sit behind the dialog
       asking = option;
     }

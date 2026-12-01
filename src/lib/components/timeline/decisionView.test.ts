@@ -7,6 +7,7 @@ import {
   CHOOSE_ELSEWHERE,
   RESUME_ELSEWHERE,
   answerElsewhere,
+  asksForComment,
   answeredWhen,
   arrangeOptions,
   checkLines,
@@ -286,8 +287,29 @@ describe("a permission.v2 on the desktop", () => {
     expect(receiptOutcome(rejectAlways)).toBe("Rejected always by you");
   });
 
-  it("is confirmed by the agent's host, a gate by its board", () => {
+  it("is confirmed by the agent's host; anything else, a v1 permission and a question included, by the board", () => {
     expect(waitingLine(decision)).toBe("Waiting for the agent to confirm");
     expect(waitingLine({ ...decision, subject: "gate_1", permissionV2: undefined })).toBe("Waiting for the board to confirm");
+    expect(waitingLine({ ...decision, permissionV2: undefined })).toBe("Waiting for the board to confirm");
+    const question = { options: [], freeText: null };
+    expect(waitingLine({ ...decision, permissionV2: undefined, questionV2: question })).toBe("Waiting for the board to confirm");
+  });
+
+  it("never leads with a neutral choice, and leads with nothing when nothing approves", () => {
+    const defer = { id: "later", label: "Later", meaning: "defer" as const };
+    const arranged = arrangeOptions([defer, allowAlways, rejectOnce]);
+    expect(arranged.primary?.id).toBe("allow_always");
+    expect(arranged.secondaries.map((o) => o.id)).toEqual(["later"]);
+    const none = arrangeOptions([defer, rejectOnce]);
+    expect(none.primary).toBeNull();
+    expect(none.secondaries.map((o) => o.id)).toEqual(["later"]);
+  });
+
+  it("never asks for a comment its answer cannot carry", () => {
+    const revise = { id: "revise", label: "Revise", meaning: "revise" as const };
+    expect(asksForComment(decision, revise)).toBe(false);
+    const gate: CustomEventDecision = { prompt: "Ship?", subject: "gate_1", options: [opt("request_changes")] };
+    expect(asksForComment(gate, opt("request_changes"))).toBe(true);
+    expect(asksForComment(gate, opt("approve"))).toBe(false);
   });
 });

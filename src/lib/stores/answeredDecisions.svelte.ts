@@ -1,10 +1,11 @@
 import { SvelteMap } from "svelte/reactivity";
 
-import type { CustomEventDecisionOption } from "$lib/ipc";
+import type { DecisionChoice } from "$lib/ipc";
 
 /** What this device answered, and when. */
 export interface AnsweredDecision {
-  option: CustomEventDecisionOption;
+  /** Kept whole: a permission.v2 receipt is worded by the option's meaning and scope. */
+  option: DecisionChoice;
   atMs: number;
 }
 

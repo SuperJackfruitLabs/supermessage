@@ -265,10 +265,12 @@ mod tests {
         );
     }
 
-    /// A permission.v2 exactly as the webview hands it back: the core's own
-    /// camelCase serialisation of `PermissionV2Decision`, round-tripped.
-    fn webview_permission() -> PermissionV2Decision {
-        serde_json::from_value(serde_json::json!({
+    /// A permission.v2 as the webview holds and hands it back (`ipc.ts`
+    /// `PermissionV2Decision`). [`the_webview_shape_is_the_cores_own`] checks
+    /// the core serialises the same JSON, so the round trip through the
+    /// webview cannot drift.
+    fn webview_json() -> serde_json::Value {
+        serde_json::json!({
             "requestId": "acps_3f0c:12",
             "title": "Run the migration",
             "toolKind": "execute",
@@ -287,8 +289,21 @@ mod tests {
                 "expiresAt": null
             },
             "approvalsWithheld": null
-        }))
-        .expect("the webview's permission.v2 is the core's own shape")
+        })
+    }
+
+    fn webview_permission() -> PermissionV2Decision {
+        serde_json::from_value(webview_json())
+            .expect("the webview's permission.v2 is the core's own shape")
+    }
+
+    #[test]
+    fn the_webview_shape_is_the_cores_own() {
+        assert_eq!(
+            serde_json::to_value(webview_permission()).unwrap(),
+            webview_json(),
+            "the core must serialise exactly what the webview hands back"
+        );
     }
 
     /// The core checks the answer before it looks for a room: an option the
@@ -368,7 +383,7 @@ mod tests {
     /// see it is to read the source: every command in this file must be named
     /// in `lib.rs`'s `generate_handler!`.
     #[test]
-    fn all_sixteen_commands_are_registered_in_the_handler_list() {
+    fn every_session_command_is_registered_in_the_handler_list() {
         let lib = include_str!("lib.rs");
         let start = lib.find("generate_handler![").expect("handler list");
         let list = &lib[start..lib[start..].find("])").unwrap() + start];

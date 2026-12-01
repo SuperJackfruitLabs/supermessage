@@ -920,6 +920,13 @@ export interface PermissionV2Decision {
   approvalsWithheld: string | null;
 }
 
+/**
+ * An answer a card offers: a plain option, or a decision envelope's, which also says what it means,
+ * how far it reaches and who may take it.
+ */
+export type DecisionChoice = CustomEventDecisionOption &
+  Partial<Pick<EnvelopeOption, "meaning" | "needsComment" | "scope" | "requires">>;
+
 /** A decision-envelope option, as far as the desktop reads it. */
 export interface EnvelopeOption {
   id: string;
