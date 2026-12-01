@@ -2255,7 +2255,8 @@ data class GateCheck (
     /**
      * What the board said about it when it failed — "lint: failure" — from
      * the hub's failed-check notice, bounded. A host draws it under the
-     * line. `None` until a notice says so, and absent from the JSON.
+     * line. `None` until a notice says so, cleared again when the check is
+     * overridden (the line then says by whom), and absent from the JSON.
      */
     var `detail`: kotlin.String? = null
 ) {

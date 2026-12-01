@@ -281,3 +281,52 @@ export const dispatchCardChecksReturned = customEventView({
     },
   },
 });
+
+/**
+ * A card of overdue checks still waiting, one of whose checks failed without sending it back: the
+ * line, what the board said, and its result's link (`GateCheck.detail` and `url`).
+ */
+export const dispatchCardChecksWaitingDecision: CustomEventDecision = {
+  subject: null,
+  prompt: "Checks overdue on “Ship the sign-in page”",
+  options: [],
+  checksWaiting: {
+    boardId: "brd_1",
+    cardId: "crd_1",
+    stageKey: "review",
+    checks: [
+      {
+        name: "build",
+        status: "passed",
+        line: "build (CI) — passed",
+        overridable: false,
+        url: "https://forge.example/acme/app/actions/runs/412",
+      },
+      {
+        name: "quality",
+        status: "failed",
+        line: "quality (verdict) — failed",
+        overridable: true,
+        url: "https://witness.example/runs/9",
+        detail: "0.62 is under 0.8",
+      },
+    ],
+    overrideNote: "Only a workspace owner or admin may override a check, with a comment.",
+  },
+};
+
+export const dispatchCardChecksWaiting = customEventView({
+  label: "Checks overdue",
+  eventType: "dev.agentpod.checks.waiting.v2",
+  view: {
+    status: "rendered",
+    fields: [
+      { label: "Card", value: "Ship the sign-in page" },
+      { label: "Stage", value: "review" },
+    ],
+    reasoning: null,
+    newerVersion: false,
+    decision: dispatchCardChecksWaitingDecision,
+    outcome: null,
+  },
+});

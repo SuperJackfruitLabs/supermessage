@@ -81,7 +81,7 @@ and every client in the room sees it.
 | `schema_version` | Above `1.0` renders best-effort and is flagged "shown from a newer version". |
 | `counts.total` / `.failed` / `.omitted` | The headline row — "7 things, 1 failed" — because a reader scanning a room wants that before the list. |
 | `tools[].title` / `.status` | One row each. `title` goes through `custom_events::tool_title`, which unwraps `bash -lc`, folds continuation lines, and shortens deep absolute paths from the front so the filename survives the field cap. |
-| `tools[].kind` / `.locations` | A quieter line under the row (`CustomEventField.detail`), worded by the core: the kind, then the paths — "edit · src/a.rs, src/b.rs +2 more". Paths are verbatim (never shortened as a title's are), at most three named, each cut at 120 characters, the rest counted. A kind or path that is not a non-blank string is skipped; with neither, no line. The live card's "Touched" says the same while the turn runs; this is what is left once it is gone. |
+| `tools[].kind` / `.locations` | A quieter line under the row (`CustomEventField.detail`), worded by the core: the kind, then the paths — "edit · src/a.rs, src/b.rs +2 more". Paths are kept as sent (never shortened as a title's are) except that control characters and bidi marks are dropped and whitespace folded to one space; at most three are named, each cut at 120 characters, the rest counted, and the line's cap always leaves room for the count. A kind or path that is not a non-blank string is skipped; with neither, no line. The live card's "Touched" says the same while the turn runs; this is what is left once it is gone. |
 
 treaty's `dev.agentpod.turn.v1` has no `reasoning`, and no producer sends one,
 so the card reads none: a turn's reasoning is the live card's, bounded by the
@@ -566,10 +566,12 @@ workspace owner or admin override one (`core::gate_checks`).
   to override is a receipt listing them (decision `settled`). A failure's
   `detail` (bounded at 300) and `url` (through `custom_events::safe_url`,
   dropped otherwise) are kept: on the failed check of a card still open
-  (`GateCheck.detail`, its `url` replacing the card's), and on a returned
-  receipt as `CustomEventOutcome.failed_check`. Hosts draw the detail under
-  the line and "Open the result" for the link, as the prose reply beside the
-  notice does.
+  (`GateCheck.detail`), and on a returned receipt as
+  `CustomEventOutcome.failed_check`. On both, the notice's `url` replaces the
+  card's link for that check, and a notice without one leaves the card's. An
+  override clears the detail. Hosts draw the line, the detail, then "Open the
+  result" with the address in full under it, as the prose reply beside the
+  notice offers the link.
 - **Reminders and escalations** of overdue checks are §5e's notices with
   `decision_kind` `checks` and `decision_id` the check set's arrival. A
   reminder stands alone (nothing is posted for checks before an escalation),

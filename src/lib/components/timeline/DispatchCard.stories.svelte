@@ -20,7 +20,12 @@
 
   import DispatchCard from "./DispatchCard.svelte";
   import DispatchCardFrame from "./DispatchCardFrame.svelte";
-  import { dispatchCardChecksReturned, dispatchCardTurnWithPaths } from "$lib/fixtures";
+  import {
+    dispatchCardChecksReturned,
+    dispatchCardChecksWaiting,
+    dispatchCardChecksWaitingDecision,
+    dispatchCardTurnWithPaths,
+  } from "$lib/fixtures";
 
   const item = message({ id: "card-1", timestampMs: 1_700_000_000_000 }).item;
   const formatTime = () => "14:02";
@@ -204,7 +209,9 @@
   play={async ({ canvasElement }) => {
     await settled(() => canvasElement.querySelector("[data-testid='check-detail']"));
     const link = await settled(() => canvasElement.querySelector("[data-testid='check-link']"));
-    if (link.textContent?.trim() !== "Open the result ↗") throw new Error("the result's link is not offered");
+    if (!link.textContent?.includes("Open the result ↗")) throw new Error("the result's link is not offered");
+    const address = link.querySelector("[data-testid='check-link-url']")?.textContent?.trim();
+    if (address !== "https://forge.example/acme/app/actions/runs/413") throw new Error(`the link does not say where it goes: ${address}`);
   }}
 >
   {#snippet template()}
@@ -212,6 +219,34 @@
         <DispatchCard
           view={dispatchCardChecksReturned}
           decision={null}
+          {item}
+          onDecide={() => Promise.resolve(true)}
+          {formatTime}
+          onOpenLink={() => {}}
+        />
+      </DispatchCardFrame>
+  {/snippet}
+</Story>
+
+<!--
+  A card of overdue checks still waiting, one check failed: its line, what the
+  board said, then its result's link with the address under it — the same
+  order as the receipt. Each check with a result has its link.
+-->
+<Story
+  name="Checks waiting, a failed check's result"
+  play={async ({ canvasElement }) => {
+    await settled(() => canvasElement.querySelector("[data-testid='check-detail']"));
+    const addresses = [...canvasElement.querySelectorAll("[data-testid='check-link-url']")].map((e) => e.textContent?.trim());
+    if (addresses.join(" ") !== "https://forge.example/acme/app/actions/runs/412 https://witness.example/runs/9")
+      throw new Error(`each check's link should say where it goes: ${addresses.join(", ")}`);
+  }}
+>
+  {#snippet template()}
+      <DispatchCardFrame>
+        <DispatchCard
+          view={dispatchCardChecksWaiting}
+          decision={dispatchCardChecksWaitingDecision}
           {item}
           onDecide={() => Promise.resolve(true)}
           {formatTime}

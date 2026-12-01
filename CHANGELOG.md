@@ -31,16 +31,19 @@ to v0.1.2 predate this file.
 - An agent's turn card now says what kind of thing each tool did and which files it touched, in a
   quieter line under the tool ("edit · src/a.rs, src/b.rs +2 more"). Until now that was shown only
   while the turn ran, so once it finished the record no longer said which files a tool touched.
-  The paths are shown as the agent sent them, three at most, with a count of the rest. This applies
-  on iOS, Android and desktop.
+  The paths are shown as the agent sent them, three at most, with a count of the rest, on one line:
+  a line break, a control character or a mark that would reorder the text is not kept. This
+  applies on iOS, Android and desktop.
 - A failed turn's card now names the harness that ran it, and says "Trying again may help." or
   "Trying again won't help." when AgentPod said which. When it did not say, the card says nothing
   about retrying. This applies on iOS, Android and desktop.
 - When a failed check sends a card back, the card of overdue checks now keeps what the board said
   about the check ("lint: failure") and an "Open the result" link, as the reply beside it does. A
-  failed check on a card still waiting shows them too. The link opens only an `https://` address.
-  On desktop, a check's result link is offered for the first time. This applies on iOS, Android
-  and desktop.
+  failed check on a card still waiting shows them too, under its line. The link opens only an
+  `https://` address, and the address is written out under it so you can see where it goes; that
+  is true of every check's result link now. When a failure does not link a result, the check keeps
+  the link it had. An overridden check no longer shows what its failure said. On desktop, a check's
+  result link is offered for the first time. This applies on iOS, Android and desktop.
 
 ## v0.1.10 — 2026-12-01
 

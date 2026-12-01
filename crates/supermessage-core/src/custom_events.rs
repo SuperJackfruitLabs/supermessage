@@ -104,9 +104,16 @@ const FIELD_VALUE_MAX_CHARS: usize = 300;
 
 const FIELD_LABEL_MAX_CHARS: usize = 60;
 
-/// A row's quieter line ([`CustomEventField::detail`]). Room for a kind and a
-/// few paths; past it the line is cut like any other value.
-const FIELD_DETAIL_MAX_CHARS: usize = 400;
+/// A row's quieter line ([`CustomEventField::detail`]): room for the longest
+/// line `tool_detail` can word — a cut kind, " · ", the paths it names (each
+/// cut), their separators and " +N more" at any count — so the cap here
+/// never cuts the count off. Any other renderer's detail is cut at it.
+const FIELD_DETAIL_MAX_CHARS: usize = (FIELD_LABEL_MAX_CHARS + 1)
+    + " \u{b7} ".len()
+    + LOCATIONS_SHOWN * (LOCATION_MAX_CHARS + 1)
+    + (LOCATIONS_SHOWN - 1) * ", ".len()
+    + " + more".len()
+    + 20;
 
 /// An option is a *button*, and a row of them is a decision a person has to
 /// make at a glance.
@@ -842,22 +849,25 @@ const LOCATION_MAX_CHARS: usize = 120;
 ///
 /// Both are display text, read one level down and never coerced: `kind` is
 /// ACP's tool kind passed through by the hub unvalidated (opaque, never
-/// switched on), and each path is drawn verbatim, bounded, never shortened
-/// as a title's are — this line is where the whole path is said.
+/// switched on), and each path is kept as sent — bounded, never shortened
+/// as a title's are, since this line is where the whole path is said — apart
+/// from [`one_line`], which keeps a sender from breaking or reordering it.
 fn tool_detail(entry: &Value) -> Option<String> {
     let kind = entry
         .get("kind")
         .and_then(Value::as_str)
-        .filter(|kind| !kind.trim().is_empty())
-        .map(|kind| bound_text(kind.trim(), FIELD_LABEL_MAX_CHARS));
+        .map(one_line)
+        .filter(|kind| !kind.is_empty())
+        .map(|kind| bound_text(&kind, FIELD_LABEL_MAX_CHARS));
     let empty: Vec<Value> = Vec::new();
-    let paths: Vec<&str> = entry
+    let paths: Vec<String> = entry
         .get("locations")
         .and_then(Value::as_array)
         .unwrap_or(&empty)
         .iter()
         .filter_map(Value::as_str)
-        .filter(|path| !path.trim().is_empty())
+        .map(one_line)
+        .filter(|path| !path.is_empty())
         .collect();
     let mut where_ = paths
         .iter()
@@ -874,6 +884,28 @@ fn tool_detail(entry: &Value) -> Option<String> {
         (None, false) => Some(where_),
         (Some(kind), false) => Some(format!("{kind} \u{b7} {where_}")),
     }
+}
+
+/// A sender's string made safe for one quiet line: control characters and
+/// the marks that reorder how text reads dropped, then runs of whitespace (a
+/// newline, a tab) folded to one space — a right-to-left override
+/// shows `a\u{202E}b.rs` as something it is not (`crate::media::safe_filename`
+/// does the same for a file name). Otherwise the text is kept as sent.
+fn one_line(raw: &str) -> String {
+    raw.chars()
+        .filter_map(|c| {
+            if c.is_whitespace() {
+                Some(' ')
+            } else if c.is_control() || crate::media::is_bidi_control(c) {
+                None
+            } else {
+                Some(c)
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub const TURN_ACTIVITY_EVENT_TYPE: &str = "dev.agentpod.turn.v1";
@@ -2129,6 +2161,38 @@ mod tests {
         assert_eq!(fields[1].detail.as_deref(), Some("kept.rs"));
         assert_eq!(fields[2].detail, None);
         assert_eq!(fields[3].detail, None);
+    }
+
+    #[test]
+    fn a_turns_kind_and_paths_cannot_reorder_or_break_the_line() {
+        // A right-to-left override shows `a\u{202E}b.rs` as something else,
+        // and a newline breaks the one quiet line into two.
+        let mut turn = a_turn();
+        turn["tools"] = json!([{
+            "id": "c1", "title": "Edit", "status": "completed",
+            "kind": "ed\u{2066}it\tnow",
+            "locations": ["a\u{202E}b.rs", "x\ny.rs", "\u{200F}\u{0007}"]
+        }]);
+        let view = render_with(Box::new(TurnActivityRenderer), turn);
+        assert_eq!(
+            rendered_fields(&view)[1].detail.as_deref(),
+            Some("edit now \u{b7} ab.rs, x y.rs"),
+            "controls dropped, whitespace folded, a path of nothing but controls skipped"
+        );
+    }
+
+    #[test]
+    fn the_longest_detail_still_says_how_many_more() {
+        let kind = "k".repeat(FIELD_LABEL_MAX_CHARS + 10);
+        let path = |c: &str| c.repeat(LOCATION_MAX_CHARS + 10);
+        let mut turn = a_turn();
+        turn["tools"] = json!([{
+            "id": "c1", "title": "Edit", "status": "completed", "kind": kind,
+            "locations": [path("a"), path("b"), path("c"), "d.rs", "e.rs"]
+        }]);
+        let view = render_with(Box::new(TurnActivityRenderer), turn);
+        let detail = rendered_fields(&view)[1].detail.clone().expect("a detail");
+        assert!(detail.ends_with(" +2 more"), "the count was cut: {detail}");
     }
 
     #[test]

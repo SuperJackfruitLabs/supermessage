@@ -563,10 +563,7 @@ private fun ReceiptBody(
         // The check that sent the card back: what the board said about it,
         // and where its result is (`core::gate_checks`). The receipt's line
         // already names the check.
-        if (failedCheck != null) {
-            failedCheck.detail?.let { CheckDetail(it) }
-            LinkButton(failedCheck.url, label = "Open the result", tag = "decision-check-link")
-        }
+        if (failedCheck != null) FailedCheckResult(failedCheck)
         Summary(digest.summary)
         Details(digest.rest, detailsOpenInitially)
         if (reasoning != null) ReasoningDisclosure(reasoning)
@@ -730,25 +727,56 @@ private fun PendingBody(
     }
 }
 
-/** A card's machine checks, one plain line each ("build (CI) — passed"), each with its result's link when it has one. */
+/**
+ * A card's machine checks, one plain line each ("build (CI) — passed"), then
+ * what the board said about a failed one, then its result's link when it has
+ * one — the same order as a receipt's [FailedCheckResult].
+ */
 @Composable
-private fun CheckLines(checks: List<GateCheck>) {
+internal fun CheckLines(checks: List<GateCheck>) {
     if (checks.isEmpty()) return
     Column(modifier = Modifier.testTag("decision-checks"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         checks.forEach { check ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    check.line,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (check.status == CheckStatus.FAILED) SupermessageTheme.colors.danger else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f, fill = false).testTag("decision-check"),
-                )
-                // Through `safe_url` in the core: https only.
-                LinkButton(check.url, label = "Open the result", tag = "decision-check-link")
-            }
-            // What the board said when it failed.
+            Text(
+                check.line,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (check.status == CheckStatus.FAILED) SupermessageTheme.colors.danger else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("decision-check"),
+            )
             check.detail?.let { CheckDetail(it) }
+            CheckResultLink(check.url)
         }
+    }
+}
+
+/**
+ * The check that sent a card back, on its receipt: what the board said about
+ * it, then its result's link. The receipt's own line already names the check.
+ */
+@Composable
+internal fun FailedCheckResult(check: GateCheck) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        check.detail?.let { CheckDetail(it) }
+        CheckResultLink(check.url)
+    }
+}
+
+/**
+ * "Open the result", and under it the address in full, so a reader sees where
+ * it goes before following it — as a preview's link does. The URL came
+ * through `safe_url` in the core: https and printable ASCII only.
+ */
+@Composable
+private fun CheckResultLink(url: String?) {
+    if (url == null) return
+    Column {
+        LinkButton(url, label = "Open the result", tag = "decision-check-link")
+        Text(
+            url,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("decision-check-link-url"),
+        )
     }
 }
 

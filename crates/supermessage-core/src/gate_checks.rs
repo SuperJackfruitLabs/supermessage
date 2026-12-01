@@ -177,7 +177,8 @@ pub struct GateCheck {
     pub overridable: bool,
     /// What the board said about it when it failed — "lint: failure" — from
     /// the hub's failed-check notice, bounded. A host draws it under the
-    /// line. `None` until a notice says so, and absent from the JSON.
+    /// line. `None` until a notice says so, cleared again when the check is
+    /// overridden (the line then says by whom), and absent from the JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[uniffi(default = None)]
     pub detail: Option<String>,
@@ -629,7 +630,11 @@ pub(crate) fn apply_to_view(
                 failed.overridable = false;
                 failed.line = check_line(&failed.name, failed.provider, failed.status, None);
                 failed.detail = detail.clone();
-                failed.url = url.clone();
+                // The failing run's result replaces the card's link; a
+                // notice without one leaves what the card had, as below.
+                if url.is_some() {
+                    failed.url = url.clone();
+                }
                 returned = Some((*notice, failed));
                 break;
             }
@@ -651,6 +656,9 @@ pub(crate) fn apply_to_view(
             Happened::Overridden { by } => {
                 check.status = CheckStatus::Overridden;
                 check.overridable = false;
+                // What a failure said no longer describes a check passed by
+                // hand. Its result's link stays: it is still that result.
+                check.detail = None;
                 check.line = check_line(&check.name, check.provider, check.status, by.as_deref());
             }
         }
@@ -1021,7 +1029,11 @@ mod tests {
     }
 
     fn waiting_row() -> TimelineRow {
-        let (event_type, payload) = embedded_suite_event(&waiting_content()).unwrap();
+        waiting_row_of(waiting_content())
+    }
+
+    fn waiting_row_of(content: Value) -> TimelineRow {
+        let (event_type, payload) = embedded_suite_event(&content).unwrap();
         let mut it = item(WAITING_EVENT, "message", Some("m.text"), SPEAKER);
         it.detail = Some(event_type.into());
         it.custom_payload = Some(CustomPayload(payload));
@@ -1203,7 +1215,11 @@ mod tests {
             c["check"]["url"] = bad.clone();
             let rows = settle(vec![notice_row("$f", SPEAKER, CHECK_FAILED_TYPE, c)]);
             let check = receipt(&rows[0]).failed_check.expect("the check");
-            assert_eq!(check.url, None, "{bad} reached a host as a link");
+            assert_eq!(
+                check.url.as_deref(),
+                Some(CARD_BUILD_URL),
+                "{bad} reached a host as a link, or the card's own was lost"
+            );
         }
 
         let mut c = failed_returned();
@@ -1218,6 +1234,52 @@ mod tests {
             let rows = settle(vec![notice_row("$f", SPEAKER, CHECK_FAILED_TYPE, c)]);
             assert_eq!(receipt(&rows[0]).failed_check.unwrap().detail, None);
         }
+    }
+
+    /// The corpus card's own link for `build`.
+    const CARD_BUILD_URL: &str = "https://forge.example/acme/app/actions/runs/412";
+
+    #[test]
+    fn a_failure_without_a_link_keeps_the_cards_on_both_paths() {
+        // Sent back: the receipt's check keeps the card's link.
+        let mut c = failed_returned();
+        c["check"].as_object_mut().unwrap().remove("url");
+        let rows = settle(vec![notice_row("$f", SPEAKER, CHECK_FAILED_TYPE, c)]);
+        let check = receipt(&rows[0]).failed_check.expect("the check");
+        assert_eq!(check.url.as_deref(), Some(CARD_BUILD_URL));
+        assert_eq!(check.detail.as_deref(), Some("lint: failure"));
+
+        // Held: the same, on the card still open.
+        let mut c = failed_held();
+        c["check"]["name"] = json!("build");
+        c["check"]["provider"] = json!("ci");
+        let rows = settle(vec![notice_row("$f", SPEAKER, CHECK_FAILED_TYPE, c)]);
+        let check = &pending(&rows[0]).checks[0];
+        assert_eq!(check.status, CheckStatus::Failed);
+        assert_eq!(check.url.as_deref(), Some(CARD_BUILD_URL));
+    }
+
+    #[test]
+    fn an_override_clears_what_the_failure_said() {
+        // A third check stays open, so the card stays pending and the
+        // overridden check is still drawn.
+        let mut content = waiting_content();
+        content["checks"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "name": "lint", "provider": "ci", "status": "pending" }));
+        let mut rows = vec![
+            waiting_row_of(content),
+            notice_row("$f", SPEAKER, CHECK_FAILED_TYPE, failed_held()),
+            notice_row("$o", SPEAKER, CHECK_OVERRIDDEN_TYPE, overridden()),
+        ];
+        reconcile(&mut rows);
+        let quality = pending(&rows[0]).checks[1].clone();
+        assert_eq!(quality.status, CheckStatus::Overridden);
+        assert_eq!(
+            quality.detail, None,
+            "the failure's words no longer describe an overridden check"
+        );
     }
 
     #[test]

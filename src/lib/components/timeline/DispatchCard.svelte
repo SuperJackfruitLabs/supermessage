@@ -90,8 +90,9 @@
     /** Tells the container an answer landed, so it can hold it across a remount. */
     onAnswered?: (answer: AnsweredDecision) => void;
     /**
-     * Opens a link a preview carries in the system browser. The container's, so the card reaches
-     * no Tauri plugin itself; absent, a preview's link is drawn as text only.
+     * Opens a link the card offers — a preview's link, or a machine check's result — in the
+     * system browser. The container's, so the card reaches no Tauri plugin itself. Absent, a
+     * preview's link is drawn as text only, and a check's result is not offered.
      */
     onOpenLink?: (url: string) => void;
   }
@@ -418,7 +419,7 @@
     {#if checkLines(decision).length > 0}
       <ul class="mt-2 font-sans text-meta text-content-muted" data-testid="decision-checks">
         {#each decisionChecks(decision) as check (check.name)}
-          <li>
+          <li class="not-first:mt-1.5">
             <span data-testid="decision-check">{check.line}</span>
             <CheckResult {check} {onOpenLink} />
           </li>
