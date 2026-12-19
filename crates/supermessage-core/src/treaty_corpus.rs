@@ -462,7 +462,81 @@ fn every_valid_case_is_read_as_its_type() {
 /// case read and not listed fails; so does a listed case this client stops reading, so the list
 /// cannot outlive what it excuses.
 type Honest = fn(&Value) -> bool;
+
+/// Whether the card a prose message draws as `event_type` ignores `content[key]`: it is drawn,
+/// and drawn exactly as it is without that key — the same rows, link and decision, so nothing of
+/// the refused part is shown, opened or sent.
+fn leaves_out(event_type: &str, content: &Value, key: &str) -> bool {
+    let view = |content: &Value| {
+        let (drawn_as, payload) = embedded_suite_event(content)?;
+        (drawn_as == event_type).then(|| {
+            resolve_custom_event(
+                default_registry(),
+                Some(drawn_as),
+                Some(&payload),
+                body(content),
+            )
+        })
+    };
+    let mut without = content.clone();
+    if let Some(map) = without.as_object_mut() {
+        map.remove(key);
+    }
+    match (view(content), view(&without)) {
+        (Some(with @ CustomEventView::Rendered { .. }), Some(without)) => with == without,
+        _ => false,
+    }
+}
+
 const TOLERATED: &[(&str, &str, &str, Honest)] = &[
+    (
+        crate::gate_v2::GATE_V2_EVENT_TYPE,
+        "references",
+        "a gate's references are not drawn by this client (treaty: readers ignore unknown properties)",
+        |c| leaves_out(crate::gate_v2::GATE_V2_EVENT_TYPE, c, "references"),
+    ),
+    (
+        crate::gate_v2::GATE_V2_EVENT_TYPE,
+        "a reference",
+        "a gate's references are not drawn by this client (treaty: readers ignore unknown properties)",
+        |c| leaves_out(crate::gate_v2::GATE_V2_EVENT_TYPE, c, "references"),
+    ),
+    (
+        crate::gate_v2::GATE_V2_EVENT_TYPE,
+        "eleven references",
+        "a gate's references are not drawn by this client (treaty: readers ignore unknown properties)",
+        |c| leaves_out(crate::gate_v2::GATE_V2_EVENT_TYPE, c, "references"),
+    ),
+    (
+        crate::gate_v2::GATE_V2_EVENT_TYPE,
+        "the same reference twice",
+        "a gate's references are not drawn by this client (treaty: readers ignore unknown properties)",
+        |c| leaves_out(crate::gate_v2::GATE_V2_EVENT_TYPE, c, "references"),
+    ),
+    (
+        crate::gate_v2::GATE_V2_EVENT_TYPE,
+        "a version with a space in it",
+        "a gate's version is not drawn or sent by this client",
+        |c| leaves_out(crate::gate_v2::GATE_V2_EVENT_TYPE, c, "version"),
+    ),
+    (
+        crate::gate_v2::GATE_V2_EVENT_TYPE,
+        "a run id that is blank",
+        "a gate's run id is not drawn or sent by this client; the answer names the gate",
+        |_| true,
+    ),
+    (
+        crate::permission_v2::PERMISSION_V2_EVENT_TYPE,
+        "console-link: ",
+        "a permission's console link is not drawn or opened by this client",
+        |c| leaves_out(crate::permission_v2::PERMISSION_V2_EVENT_TYPE, c, "deep_link"),
+    ),
+    (
+        crate::permission_v2::PERMISSION_V2_EVENT_TYPE,
+        "a console link",
+        "a permission's console link is not drawn or opened by this client",
+        |c| leaves_out(crate::permission_v2::PERMISSION_V2_EVENT_TYPE, c, "deep_link"),
+    ),
     (
         crate::gate_v2::GATE_V2_EVENT_TYPE,
         "deadline: ",
