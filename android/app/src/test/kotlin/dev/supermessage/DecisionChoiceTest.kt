@@ -13,6 +13,7 @@ import uniffi.supermessage_core.GateCheck
 import uniffi.supermessage_core.CustomEventDecision
 import uniffi.supermessage_core.CustomEventDecisionOption
 import uniffi.supermessage_core.GateOptionMeaning
+import uniffi.supermessage_core.GatePreviewBlock
 import uniffi.supermessage_core.GateOptionV2
 import uniffi.supermessage_core.GateSubjectBinding
 import uniffi.supermessage_core.GateV2Decision
@@ -415,6 +416,52 @@ class DecisionChoiceTest {
         )
         val (all, primaries) = DecisionChoice.of(request(listOf(allow, deny), null))
         assertEquals(listOf("allow_once"), primaries.map { it.id })
+        assertEquals("Once · Admins only", all[0].qualifier)
+        val (withheld, none) = DecisionChoice.of(
+            request(listOf(deny), "This card can't show everything this request would do, so it can't be allowed from here."),
+        )
+        assertEquals(listOf("deny"), withheld.map { it.id })
+        assertTrue(none.isEmpty())
+    }
+
+    @Test
+    fun anAccessRequestOffersGrantToAdminsAndWithholdsItLikeASuperToolkitApproval() {
+        // The core accepts an access-request/v1 subject on the same no-card path; the card
+        // offers Grant exactly as it offers a SuperToolkit approval's Allow once.
+        val grant = GateOptionV2(
+            "allow_once", "Grant access", GateOptionMeaning.APPROVE, false, null,
+            OptionScope.ONCE, OptionRequires.WORKSPACE_ADMIN,
+        )
+        val deny = GateOptionV2("deny", "Deny", GateOptionMeaning.REJECT, false, null, OptionScope.ONCE, null)
+        fun request(options: List<GateOptionV2>, withheld: String?) = CustomEventDecision(
+            prompt = "Grant coder-7 propose, read on forge:acme/web for 24h?",
+            options = listOf(CustomEventDecisionOption(label = "Deny", id = "Deny")),
+            subject = null,
+            questionV2 = QuestionV2Decision(
+                elicitationId = "apr_0e7b3a9c51d24f68",
+                question = "Grant coder-7 propose, read on forge:acme/web for 24h?",
+                options = options,
+                freeText = null,
+                subject = SubjectV2(
+                    binding = GateSubjectBinding(
+                        "acr_0123456789abcdef",
+                        "sha256:68783cd0d449fd1f4ad2c4f8f1e6a5f09eebc235770cc35a9a208964e9131819",
+                    ),
+                    schema = "access-request/v1",
+                    preview = listOf(
+                        GatePreviewBlock.Field("Agent", "coder-7 (prn_00000000000000000001)"),
+                        GatePreviewBlock.Text("Reason", "review the fix"),
+                    ),
+                    expiresAt = "2026-12-18T10:00:00.000Z",
+                ),
+                approvalsWithheld = withheld,
+                approvalRequestId = "apr_0e7b3a9c51d24f68",
+            ),
+        )
+        val (all, primaries) = DecisionChoice.of(request(listOf(grant, deny), null))
+        assertEquals(listOf("allow_once", "deny"), all.map { it.id })
+        assertEquals(listOf("allow_once"), primaries.map { it.id })
+        assertEquals("Grant access", all[0].label)
         assertEquals("Once · Admins only", all[0].qualifier)
         val (withheld, none) = DecisionChoice.of(
             request(listOf(deny), "This card can't show everything this request would do, so it can't be allowed from here."),

@@ -148,6 +148,24 @@ describe("answerElsewhere", () => {
     );
   });
 
+  it("treats an access request as a SuperToolkit approval request: deny here, grant on a phone", () => {
+    const grant = { id: "allow_once", label: "Grant access" };
+    const deny = { id: "deny", label: "Deny" };
+    const request = {
+      options: [grant, deny],
+      freeText: null,
+      subject: { schema: "access-request/v1" },
+      approvalRequestId: "apr_0e7b3a9c51d24f68",
+    };
+    expect(answerElsewhere({ ...base, options: [opt("Deny")], subject: null, questionV2: request })).toBe(
+      APPROVAL_REQUEST_ELSEWHERE,
+    );
+    const withheld = { ...request, options: [deny], approvalsWithheld: "It can't be allowed from here." };
+    expect(answerElsewhere({ ...base, options: [opt("Deny")], subject: null, questionV2: withheld })).toBe(
+      "It can't be allowed from here.",
+    );
+  });
+
   it("says why when a gate.v2's approvals were withheld", () => {
     const gate = { gateId: "gate_1", options: [opt("reject")], approvalsWithheld: "Open the card to approve it." };
     expect(answerElsewhere({ ...base, options: [opt("reject")], gateV2: gate })).toBe("Open the card to approve it.");

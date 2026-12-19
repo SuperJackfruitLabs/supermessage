@@ -859,7 +859,10 @@ export interface CustomEventDecision {
     /** Present when the question approves an exact operation (a strict decision). */
     subject?: unknown;
     approvalsWithheld?: string | null;
-    /** Present on a SuperToolkit approval request: a write held for approval, on no board card. */
+    /**
+     * Present on an approval request on no board card: a SuperToolkit write held for approval
+     * (`stk-capability/v1`) or an agent's access request (`access-request/v1`).
+     */
     approvalRequestId?: string | null;
   };
   deliveryV2?: EnvelopeDecision;
