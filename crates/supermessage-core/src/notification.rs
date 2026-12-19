@@ -1833,6 +1833,31 @@ mod tests {
         assert_eq!(note.permission, None);
     }
 
+    #[test]
+    fn an_access_request_only_opens_like_a_supertoolkit_approval() {
+        // Its card offers Grant to an owner or admin who sees the request;
+        // a notification shows none of it, so it offers nothing but Open,
+        // exactly as for a SuperToolkit approval request.
+        let examples: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../vendor/treaty/fixtures/matrix-events/examples.json"
+        ))
+        .unwrap();
+        for name in [
+            "built: an access request",
+            "built: a SuperToolkit approval request",
+        ] {
+            let content = examples["schemas"][crate::question_v2::QUESTION_V2_EVENT_TYPE]["valid"]
+                [name]
+                .clone();
+            assert!(content.is_object(), "{name}");
+            let note = notify(message(content));
+            assert_eq!(note.category, NotificationCategory::Decision, "{name}");
+            assert_eq!(note.gate, None, "{name}");
+            assert_eq!(note.permission, None, "{name}");
+            assert_eq!(note.permission_v2, None, "{name}");
+        }
+    }
+
     fn corpus_reject() -> PermissionAnswersV2 {
         PermissionAnswersV2 {
             request_id: "acps_3f0c:12".into(),

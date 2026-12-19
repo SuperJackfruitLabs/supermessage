@@ -678,6 +678,24 @@ Both ride on a prose `m.room.message` with a real `body` and a
   workspace owner or admin answers on their phone." Its answer is a
   question.answer.v2 like every other, carrying `schema_version: 1` where the
   corpus's approval answers omit it (the hub reads none).
+- **An access request** (treaty 0.0.31, `examples.json` "built: an access
+  request"). An agent's request for access to a repository, which Accounts
+  hosts on a board, arrives on exactly the path above with an
+  `access-request/v1` subject (`core::gate_v2::ACCESS_REQUEST_SCHEMA`,
+  treaty's `AccessRequestSubject`) in place of `stk-capability/v1`. The
+  options (`allow_once`, labelled "Grant access", and `deny`), the
+  workspace-admin rule, the binding and the answer are the same; the card's
+  row reads "Request: Access request". The preview is drawn verbatim: agent
+  handle and principal, system, resource, access verbs, hours after
+  approval, the card's link, how it was requested, the decision deadline,
+  the request id and the reason, a text block shown as written, never as
+  markdown. Beyond the Matrix shape, the subject must be treaty's: an id of
+  `acr_` and 16 lowercase hex, a digest of `sha256:` and 64 lowercase hex,
+  revision 1, and a non-null `expires_at`; anything else stays prose.
+  Notifications treat it as a SuperToolkit approval request: DECISION, open
+  only, because a notification shows no preview. The desktop, which sends no
+  question.answer.v2, says to grant it on a phone, as it does for a
+  SuperToolkit approval.
 
 ### 5c. permission.v2 — a harness permission in AgentPod's envelope
 
