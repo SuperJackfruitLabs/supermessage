@@ -47,6 +47,20 @@
 //! limited to workspace admins — stays prose. Only owners and admins may
 //! allow it; superpipeline judges that, never this client.
 //!
+//! ## An access request
+//!
+//! An agent's request for access to a repository, which Accounts hosts on a
+//! board, arrives in exactly that shape with an `access-request/v1` subject
+//! (treaty's `AccessRequestSubject`) in place of the `stk-capability/v1` one:
+//! the same options (`allow_once`, its label "Grant access", and `deny`), the
+//! same binding, the same admin rule, the same answer. Its subject is held to
+//! the rest of treaty's shape too, because the board refuses anything else: an
+//! id of `acr_` and 16 lowercase hex, a digest of `sha256:` and 64 lowercase
+//! hex, revision 1 and a decision deadline. Anything less stays prose. The
+//! card says it is an access request; its preview (agent, system, resource,
+//! access, duration, card, channel, deadline, request id and the reason) is
+//! drawn verbatim like every other.
+//!
 //! Everything here is room content, so it is hostile: read one level at a
 //! time, never coerced, every drawn string bounded.
 
@@ -59,8 +73,9 @@ use crate::custom_events::{
 use crate::error::{CoreError, CoreResult};
 use crate::gate_v2::{
     checked_input, id_field, offerable, parse_bound_subject, parse_option_list, GateOptionMeaning,
-    GateOptionV2, OptionRequires, Subject, SubjectV2, APPROVALS_WITHHELD_NOTE,
-    HARNESS_PERMISSION_SCHEMA, SALAAM_OPERATION_SCHEMA, STK_CAPABILITY_SCHEMA,
+    GateOptionV2, OptionRequires, Subject, SubjectV2, ACCESS_REQUEST_SCHEMA,
+    APPROVALS_WITHHELD_NOTE, HARNESS_PERMISSION_SCHEMA, SALAAM_OPERATION_SCHEMA,
+    STK_CAPABILITY_SCHEMA,
 };
 
 /// The `suite_event_type` marker on a question.v2 prose message, and the
@@ -82,14 +97,18 @@ pub const FREE_TEXT_MAX_LENGTH: u32 = 2_000;
 /// the reader must answer, so far above a field's 300 characters.
 const QUESTION_MAX_CHARS: usize = 2_000;
 
-/// What a SuperToolkit approval request's card says when it withholds
-/// `allow_once`. Not gate.v2's note: there is no board card to open.
+/// What an approval request's card (a SuperToolkit approval or an access
+/// request) says when it withholds `allow_once`. Not gate.v2's note: there
+/// is no board card to open.
 pub const STK_APPROVALS_WITHHELD_NOTE: &str =
     "This card can't show everything this request would do, so it can't be allowed from here.";
 
 /// The row a SuperToolkit approval request draws in place of a card's
 /// title: it is on no card.
 pub const STK_APPROVAL_FIELD_VALUE: &str = "SuperToolkit approval";
+
+/// The row an access request draws in place of a card's title.
+pub const ACCESS_REQUEST_FIELD_VALUE: &str = "Access request";
 
 const FIELD_VALUE_MAX_CHARS: usize = 300;
 const FIELD_LABEL_MAX_CHARS: usize = 60;
@@ -148,48 +167,109 @@ pub(crate) struct ParsedQuestionV2 {
     options: Vec<GateOptionV2>,
     free_text: Option<QuestionFreeText>,
     subject: Option<Subject>,
-    /// A SuperToolkit approval request's id, on a question asked on no card.
+    /// An approval request's id, on a question asked on no card.
     approval_request_id: Option<String>,
+    /// What that approval request is, exactly when `approval_request_id` is set.
+    approval_request_kind: Option<ApprovalRequestKind>,
+}
+
+/// The approval requests a board hosts on no card, by their subject's schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApprovalRequestKind {
+    /// A SuperToolkit write held for approval (`stk-capability/v1`).
+    SuperToolkit,
+    /// An agent's access request, posted by Accounts (`access-request/v1`).
+    Access,
+}
+
+impl ApprovalRequestKind {
+    fn of(subject: &Subject) -> Option<Self> {
+        match subject.schema.as_deref()? {
+            STK_CAPABILITY_SCHEMA => Some(Self::SuperToolkit),
+            ACCESS_REQUEST_SCHEMA => Some(Self::Access),
+            _ => None,
+        }
+    }
+
+    /// The one row the card draws in place of a card's title.
+    fn field_value(self) -> &'static str {
+        match self {
+            Self::SuperToolkit => STK_APPROVAL_FIELD_VALUE,
+            Self::Access => ACCESS_REQUEST_FIELD_VALUE,
+        }
+    }
 }
 
 /// The schemas a question's subject may name.
-const QUESTION_SUBJECT_SCHEMAS: [&str; 3] = [
+const QUESTION_SUBJECT_SCHEMAS: [&str; 4] = [
     SALAAM_OPERATION_SCHEMA,
     HARNESS_PERMISSION_SCHEMA,
     STK_CAPABILITY_SCHEMA,
+    ACCESS_REQUEST_SCHEMA,
 ];
 
-/// Whether a question is a SuperToolkit approval request a client may draw,
-/// given what [`parse`] already read: `Some(true)` when it is one, held to
-/// the whole of its shape; `Some(false)` when it is an ordinary question
-/// (asked on a card, with no approval request and no `stk-capability/v1`
-/// subject); `None` when it is neither — half of one is not the wire.
+/// `s` is `prefix` and exactly `len` lowercase hex digits.
+fn lower_hex_after(s: &str, prefix: &str, len: usize) -> bool {
+    s.strip_prefix(prefix).is_some_and(|hex| {
+        hex.len() == len && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// Whether an access request's `content.subject` is treaty's
+/// `AccessRequestSubject`, beyond the Matrix shape every subject already met
+/// (`crate::gate_v2::parse_bound_subject`): an id of `acr_` and 16 lowercase
+/// hex, a digest of `sha256:` and 64 lowercase hex, revision 1 (a changed
+/// request is a new request), and a deadline — an access request always has
+/// one. The board refuses any other, so a card offering to grant it would
+/// offer what cannot be granted.
+fn access_request_subject_is_strict(content: &Value) -> bool {
+    let Some(raw) = content.get("subject") else {
+        return false;
+    };
+    let str_at = |key: &str| raw.get(key).and_then(Value::as_str);
+    str_at("id").is_some_and(|id| lower_hex_after(id, "acr_", 16))
+        && str_at("digest").is_some_and(|d| lower_hex_after(d, "sha256:", 64))
+        && raw.get("revision").and_then(Value::as_u64) == Some(1)
+        // Its form was checked with the subject (`parse_expiry`); null is not
+        // a deadline.
+        && str_at("expires_at").is_some()
+}
+
+/// Whether a question is an approval request a client may draw, given what
+/// [`parse`] already read: `Some(Some(kind))` when it is one, held to the
+/// whole of its shape; `Some(None)` when it is an ordinary question (asked on
+/// a card, with no approval request and no `stk-capability/v1` or
+/// `access-request/v1` subject); `None` when it is neither — half of one is
+/// not the wire.
 ///
 /// A request is board-less (`card_id` empty), names its
 /// `approval_request_id` (equal to `elicitation_id`), is bound to a
-/// `stk-capability/v1` subject, carries no link (there is no card to open),
-/// and limits every approving option to workspace owners and admins.
+/// `stk-capability/v1` or `access-request/v1` subject (the latter strict:
+/// [`access_request_subject_is_strict`]), carries no link (there is no card
+/// to open), and limits every approving option to workspace owners and
+/// admins.
 fn approval_request(
     content: &Value,
     elicitation_id: &str,
     approval_request_id: Option<&str>,
     subject: Option<&Subject>,
     options: &[GateOptionV2],
-) -> Option<bool> {
+) -> Option<Option<ApprovalRequestKind>> {
     let board_less = content.get("card_id").and_then(Value::as_str) == Some("");
-    let stk = subject.is_some_and(|s| s.schema.as_deref() == Some(STK_CAPABILITY_SCHEMA));
-    if !board_less && !stk && approval_request_id.is_none() {
-        return Some(false);
+    let kind = subject.and_then(ApprovalRequestKind::of);
+    if !board_less && kind.is_none() && approval_request_id.is_none() {
+        return Some(None);
     }
+    let kind = kind?;
     let whole = board_less
-        && stk
         && approval_request_id == Some(elicitation_id)
         && matches!(content.get("deep_link"), None | Some(Value::Null))
         && options.iter().all(|o| {
             o.meaning != GateOptionMeaning::Approve
                 || o.requires == Some(OptionRequires::WorkspaceAdmin)
-        });
-    whole.then_some(true)
+        })
+        && (kind != ApprovalRequestKind::Access || access_request_subject_is_strict(content));
+    whole.then_some(Some(kind))
 }
 
 /// `content.free_text`: `Ok(None)` when absent, `Err(())` when present and
@@ -236,7 +316,7 @@ pub(crate) fn parse(content: &Value, body: Option<&str>) -> Option<ParsedQuestio
         None | Some(Value::Null) => None,
         Some(_) => Some(id_field(content, "approval_request_id")?),
     };
-    let is_approval_request = approval_request(
+    let approval_request_kind = approval_request(
         content,
         &elicitation_id,
         approval_request_id.as_deref(),
@@ -259,7 +339,8 @@ pub(crate) fn parse(content: &Value, body: Option<&str>) -> Option<ParsedQuestio
         options,
         free_text,
         subject,
-        approval_request_id: approval_request_id.filter(|_| is_approval_request),
+        approval_request_id: approval_request_id.filter(|_| approval_request_kind.is_some()),
+        approval_request_kind,
     })
 }
 
@@ -344,11 +425,11 @@ impl CustomEventRenderer for QuestionV2Renderer {
         let Some(question) = parse(content, body) else {
             return CustomEventRenderResult::default();
         };
-        let fields = if question.approval_request_id.is_some() {
+        let fields = if let Some(kind) = question.approval_request_kind {
             // On no card: never a card's title, a stage or a link to one.
             vec![CustomEventField {
                 label: "Request".into(),
-                value: STK_APPROVAL_FIELD_VALUE.into(),
+                value: kind.field_value().into(),
                 detail: None,
             }]
         } else {
@@ -1178,6 +1259,287 @@ mod tests {
                 // Allow always is never offered.
                 Err(_) => assert_eq!(option, "allow_always", "{why}"),
             }
+        }
+    }
+
+    // --- An access request (treaty's board-room corpus, `access-request/v1`)
+
+    const EXAMPLES: &str =
+        include_str!("../../../vendor/treaty/fixtures/matrix-events/examples.json");
+
+    /// treaty's built access request: coder-7 asking for propose and read on
+    /// forge:acme/web for 24 hours, its preview complete.
+    fn access() -> Value {
+        let examples: Value = serde_json::from_str(EXAMPLES).expect("the examples are JSON");
+        let content = examples["schemas"][QUESTION_V2_EVENT_TYPE]["valid"]
+            ["built: an access request"]
+            .clone();
+        assert!(content.is_object(), "treaty pins an access request");
+        content
+    }
+
+    const ACCESS_EVENT: &str = "$acrEventId";
+    const ACCESS_ID: &str = "acr_0123456789abcdef";
+    const ACCESS_DIGEST: &str =
+        "sha256:68783cd0d449fd1f4ad2c4f8f1e6a5f09eebc235770cc35a9a208964e9131819";
+
+    #[test]
+    fn an_access_request_is_drawn_with_grant_for_admins_and_every_field_verbatim() {
+        let content = access();
+        let payload = embedded_payload(&content).expect("an access request is drawn from v2");
+        let view = resolve_custom_event(
+            default_registry(),
+            Some(QUESTION_V2_EVENT_TYPE),
+            Some(&payload),
+            body(&content),
+        );
+        let CustomEventView::Rendered { fields, link, .. } = view else {
+            panic!("expected a card");
+        };
+        let drawn: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|f| (f.label.as_str(), f.value.as_str()))
+            .collect();
+        assert_eq!(drawn, [("Request", ACCESS_REQUEST_FIELD_VALUE)]);
+        assert_eq!(link, None, "no card to open");
+
+        let decision = decision_for(&content);
+        let asked = "Grant coder-7 propose, read on forge:acme/web for 24h?";
+        assert_eq!(decision.prompt, asked);
+        // A host without v2 is offered only the deny a reply may send.
+        let legacy: Vec<&str> = decision.options.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(legacy, ["Deny"]);
+        let question = decision.question_v2.unwrap();
+        assert_eq!(question.question, asked);
+        let request = question.approval_request_id.as_deref();
+        assert_eq!(request, Some("apr_0e7b3a9c51d24f68"));
+        assert_eq!(question.approvals_withheld, None);
+        let subject = question.subject.expect("bound to the request");
+        assert_eq!(subject.schema, ACCESS_REQUEST_SCHEMA);
+        assert_eq!(subject.binding.id, ACCESS_ID);
+        assert_eq!(subject.binding.digest, ACCESS_DIGEST);
+        let expires = subject.expires_at.as_deref();
+        assert_eq!(expires, Some("2026-12-18T10:00:00.000Z"));
+        let field = |label: &str, value: &str| GatePreviewBlock::Field {
+            label: label.into(),
+            value: value.into(),
+        };
+        assert_eq!(
+            subject.preview,
+            [
+                field("Agent", "coder-7 (prn_00000000000000000001)"),
+                field("System", "forge"),
+                field("Resource", "acme/web"),
+                field("Access", "propose, read"),
+                field("For", "24 hours after approval"),
+                GatePreviewBlock::Link {
+                    label: "Card".into(),
+                    url: "https://pipeline.example.test/c/1".into(),
+                },
+                field("Requested via", "access-requests"),
+                field("Decide by", "2026-12-18T10:00:00.000Z"),
+                field("Request id", ACCESS_ID),
+                // The reason is the agent's own words: a text block, drawn
+                // as written, never as markdown.
+                GatePreviewBlock::Text {
+                    label: Some("Reason".into()),
+                    text: "review the fix".into(),
+                },
+            ]
+        );
+        let ids: Vec<&str> = question.options.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, ["allow_once", "deny"]);
+        let grant = &question.options[0];
+        assert_eq!(grant.label, "Grant access");
+        assert_eq!(grant.meaning, GateOptionMeaning::Approve);
+        assert_eq!(grant.scope, Some(OptionScope::Once));
+        assert_eq!(grant.requires, Some(OptionRequires::WorkspaceAdmin));
+        let deny = &question.options[1];
+        assert_eq!(deny.meaning, GateOptionMeaning::Reject);
+        assert_eq!(deny.requires, None);
+    }
+
+    #[test]
+    fn a_reason_with_markdown_is_kept_as_written() {
+        let mut content = access();
+        let reason = "**urgent** [click](https://evil.example)\n```\nrm -rf /\n```";
+        let blocks = content["subject"]["preview"].as_array_mut().unwrap();
+        let last = blocks.len() - 1;
+        blocks[last]["text"] = json!(reason);
+        let subject = v2(&content).subject.unwrap();
+        assert_eq!(
+            subject.preview.last(),
+            Some(&GatePreviewBlock::Text {
+                label: Some("Reason".into()),
+                text: reason.into(),
+            })
+        );
+    }
+
+    #[test]
+    fn granting_or_denying_an_access_request_binds_exactly_the_request_shown() {
+        let question = v2(&access());
+        for (option, body) in [("allow_once", "Grant access"), ("deny", "Deny")] {
+            let sent = answer_request(&question, Some(option), None, ACCESS_EVENT).unwrap();
+            assert_eq!(
+                sent,
+                json!({
+                    "msgtype": "m.text",
+                    "body": body,
+                    "schema_version": 1,
+                    "suite_event_type": QUESTION_ANSWER_V2_SUITE_TYPE,
+                    "elicitation_id": "apr_0e7b3a9c51d24f68",
+                    "option_id": option,
+                    "subject": { "id": ACCESS_ID, "digest": ACCESS_DIGEST },
+                    "m.relates_to": { "rel_type": "m.reference", "event_id": ACCESS_EVENT },
+                }),
+                "{option}"
+            );
+        }
+        // Nothing else is an answer to it.
+        assert!(answer_request(&question, Some("allow_always"), None, ACCESS_EVENT).is_err());
+        assert!(answer_request(&question, None, Some("yes"), ACCESS_EVENT).is_err());
+    }
+
+    #[test]
+    fn an_access_request_with_an_incomplete_preview_withholds_grant() {
+        let mut incomplete = access();
+        incomplete["subject"]["preview_complete"] = json!(false);
+        let mut undrawable = access();
+        undrawable["subject"]["preview"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "type": "diff", "path": "x" }));
+        let mut long_reason = access();
+        let blocks = long_reason["subject"]["preview"].as_array_mut().unwrap();
+        let last = blocks.len() - 1;
+        blocks[last]["text"] = json!("x".repeat(4_001));
+        for (why, content) in [
+            ("said incomplete", incomplete),
+            ("undrawable", undrawable),
+            ("a reason past its bound", long_reason),
+        ] {
+            let question = v2(&content);
+            let ids: Vec<&str> = question.options.iter().map(|o| o.id.as_str()).collect();
+            assert_eq!(ids, ["deny"], "{why}");
+            assert_eq!(
+                question.approvals_withheld.as_deref(),
+                Some(STK_APPROVALS_WITHHELD_NOTE),
+                "{why}"
+            );
+            assert!(answer_request(&question, Some("allow_once"), None, ACCESS_EVENT).is_err());
+            assert!(answer_request(&question, Some("deny"), None, ACCESS_EVENT).is_ok());
+        }
+    }
+
+    #[test]
+    fn an_access_request_that_is_not_treatys_stays_prose() {
+        let with = |edit: &dyn Fn(&mut Value)| {
+            let mut content = access();
+            edit(&mut content);
+            content
+        };
+        let cases: Vec<(&str, Value)> = vec![
+            // treaty's own refusal.
+            (
+                "another schema",
+                with(&|c| c["subject"]["schema"] = json!("other/v1")),
+            ),
+            (
+                "a later schema",
+                with(&|c| c["subject"]["schema"] = json!("access-request/v2")),
+            ),
+            (
+                "an id that is not acr_",
+                with(&|c| c["subject"]["id"] = json!("req_0123456789abcdef")),
+            ),
+            (
+                "an id too short",
+                with(&|c| c["subject"]["id"] = json!("acr_0123456789abcde")),
+            ),
+            (
+                "an id in upper case",
+                with(&|c| c["subject"]["id"] = json!("acr_0123456789ABCDEF")),
+            ),
+            (
+                "a digest that is not sha256",
+                with(&|c| c["subject"]["digest"] = json!("sha256:9a1e")),
+            ),
+            (
+                "a digest in upper case",
+                with(&|c| c["subject"]["digest"] = json!(ACCESS_DIGEST.to_uppercase())),
+            ),
+            ("revision 2", with(&|c| c["subject"]["revision"] = json!(2))),
+            ("revision 0", with(&|c| c["subject"]["revision"] = json!(0))),
+            (
+                "a null deadline",
+                with(&|c| c["subject"]["expires_at"] = Value::Null),
+            ),
+            (
+                "no deadline",
+                with(&|c| {
+                    c["subject"].as_object_mut().unwrap().remove("expires_at");
+                }),
+            ),
+            (
+                "a deadline that is not a time",
+                with(&|c| c["subject"]["expires_at"] = json!("soon")),
+            ),
+            ("on a card", with(&|c| c["card_id"] = json!("crd_51d0"))),
+            (
+                "a link to a card",
+                with(&|c| c["deep_link"] = json!("https://superpipeline.dev/c/1")),
+            ),
+            (
+                "another request id",
+                with(&|c| c["approval_request_id"] = json!("apr_other")),
+            ),
+            (
+                "no request id",
+                with(&|c| {
+                    c.as_object_mut().unwrap().remove("approval_request_id");
+                }),
+            ),
+            (
+                "grant open to anyone",
+                with(&|c| {
+                    c["options"][0].as_object_mut().unwrap().remove("requires");
+                }),
+            ),
+            (
+                "no preview_complete",
+                with(&|c| {
+                    c["subject"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("preview_complete");
+                }),
+            ),
+        ];
+        for (why, content) in cases {
+            assert!(parse(&content, body(&content)).is_none(), "{why}");
+            assert!(embedded_payload(&content).is_none(), "{why}");
+        }
+    }
+
+    #[test]
+    fn treatys_refused_access_request_stays_prose() {
+        let examples: Value = serde_json::from_str(EXAMPLES).unwrap();
+        let invalid = examples["schemas"][QUESTION_V2_EVENT_TYPE]["invalid"]
+            .as_array()
+            .unwrap();
+        let refused: Vec<&Value> = invalid
+            .iter()
+            .filter(|c| {
+                c["why"]
+                    .as_str()
+                    .is_some_and(|w| w.contains("access request"))
+            })
+            .collect();
+        assert!(!refused.is_empty(), "treaty pins a refused access request");
+        for case in refused {
+            let content = &case["body"];
+            assert!(embedded_payload(content).is_none(), "{}", case["why"]);
         }
     }
 

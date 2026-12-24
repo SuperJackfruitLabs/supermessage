@@ -96,6 +96,14 @@ pub const HARNESS_PERMISSION_SCHEMA: &str = "harness-permission/v1";
 /// `decisions/2026-11-08-waiting-cards-and-broker-approvals-reach-chat.md` §3.
 pub const STK_CAPABILITY_SCHEMA: &str = "stk-capability/v1";
 
+/// An agent's request for access, hosted on a board by Accounts: the request
+/// id (`acr_` and 16 lowercase hex), the `sha256:` digest Accounts computed
+/// over the exact grant, its decision deadline, and a preview of the agent,
+/// system, resource, access, duration, card, channel, deadline, request id
+/// and reason. treaty → `AccessRequestSubject` in
+/// `schemas/http/superpipeline/approvals.v1.openapi.json`.
+pub const ACCESS_REQUEST_SCHEMA: &str = "access-request/v1";
+
 const FIELD_VALUE_MAX_CHARS: usize = 300;
 const FIELD_LABEL_MAX_CHARS: usize = 60;
 const REASONING_MAX_CHARS: usize = 4_000;

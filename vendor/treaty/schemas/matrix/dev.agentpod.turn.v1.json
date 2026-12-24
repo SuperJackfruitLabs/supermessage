@@ -12,7 +12,7 @@
     "schema_version": {
       "type": "integer",
       "minimum": 1,
-      "description": "The content's minor version. AgentPod sends 1. Additive changes raise it; a reader draws a higher version best-effort, never drops it."
+      "description": "The content's minor version. AgentPod sends 1. An addition raises it unless ignoring it can never let a reader approve or act wrongly, because the producer still judges; an optional field like that, present only when it applies (deep_link), does not raise it. A reader draws a higher version best-effort, never drops it."
     },
     "session_id": {
       "type": "string",
@@ -92,6 +92,12 @@
           "description": "How many are not in `tools` because of the cap."
         }
       }
+    },
+    "deep_link": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^https://(([A-Za-z0-9-]+\\.)*[A-Za-z][A-Za-z0-9-]*|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?([/?#][!-;=?-\\[\\]-~]*)?$",
+      "description": "The session's transcript in the AgentPod console, where this turn's tool calls can be read in full. Never cut, and a client shows its host beside the button; absent when the producer has no console address, or the console has no page for the session yet. Adding it does not raise schema_version: a reader that ignores it draws the turn exactly as before. The pattern is the URL rule as data: printable ASCII with no < > or backslash; a host written plainly (letters, digits, dots and hyphens, last label starting with a letter, or a bracketed IPv6 literal); no userinfo, no percent-encoding or Unicode in the host, no numeric IPv4. A carrier also requires the written host, lower-cased, to be the hostname a WHATWG URL parser gives, which a pattern cannot say."
     }
   }
 }

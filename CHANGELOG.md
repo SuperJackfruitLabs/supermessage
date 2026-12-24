@@ -7,6 +7,16 @@ to v0.1.2 predate this file.
 
 ## Unreleased
 
+- An agent's request for access to a repository now shows as a card a workspace owner or admin
+  can answer, on iOS and Android, instead of plain text that could only be denied. The card shows
+  every detail of the request as it was sent: the agent, the system, the repository, the access
+  asked for, for how long after approval, the card, how it was requested, the deadline, the
+  request id and the agent's reason, word for word. "Grant access" is offered only when the whole
+  request can be shown, and the answer is tied to exactly the request you saw; the board still
+  decides whether you may grant it. "Deny" is always there. A request that isn't in the agreed
+  form stays plain text. As for SuperToolkit approvals, the notification only opens the card, and
+  the desktop can deny but sends you to your phone to grant.
+
 ## v0.1.11 — 2026-12-01
 
 - On the desktop, an agent's permission request now shows what the agent would do before you

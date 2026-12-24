@@ -149,8 +149,8 @@ export const RESUME_ELSEWHERE = "Resume or archive on your phone or the board.";
 export const CHOOSE_ELSEWHERE = "Choose a version on your phone or the board.";
 
 /**
- * A SuperToolkit approval request, which is on no board card: only a
- * workspace owner or admin may allow it, on a phone that shows the request.
+ * An approval request on no board card (a SuperToolkit approval or an agent's access request):
+ * only a workspace owner or admin may allow it, on a phone that shows the request.
  */
 export const APPROVAL_REQUEST_ELSEWHERE = "To allow this, a workspace owner or admin answers on their phone.";
 
@@ -174,7 +174,7 @@ export function answerElsewhere(decision: CustomEventDecision): string | null {
   }
   // A question bound to a subject: its approvals are never among `options`.
   if (question?.subject && (question.approvalsWithheld || question.options.length > decision.options.length)) {
-    // A SuperToolkit approval request has no card to open.
+    // An approval request (SuperToolkit or access) has no card to open.
     if (question.approvalRequestId) return question.approvalsWithheld ?? APPROVAL_REQUEST_ELSEWHERE;
     return question.approvalsWithheld ?? ANSWER_ELSEWHERE;
   }
